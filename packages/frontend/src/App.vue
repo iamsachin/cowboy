@@ -24,12 +24,17 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { RouterView, useRoute } from 'vue-router';
+import { RouterView, useRoute, useRouter } from 'vue-router';
+import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import DashboardLayout from './layouts/DashboardLayout.vue';
 import ToastContainer from './components/ToastContainer.vue';
 import { API_BASE } from './utils/api-base';
+import { useUpdateCheck } from './composables/useUpdateCheck';
 
 const route = useRoute();
+const router = useRouter();
+const { checkForUpdates } = useUpdateCheck();
 const isTrayPanel = computed(() => route.path === '/tray-panel');
 
 const loadingQuips = [
@@ -80,7 +85,17 @@ function cleanup() {
   }
 }
 
+let unlistenUpdates: Promise<() => void> | null = null;
+
 onMounted(() => {
+  // "Check for Updates…" in the app menu, sent to the main window only
+  if (isTauri() && !isTrayPanel.value) {
+    unlistenUpdates = listen('check-for-updates', () => {
+      router.push('/settings');
+      checkForUpdates();
+    });
+  }
+
   // Poll /api/health every 500ms
   checkHealth();
   pollTimer = setInterval(checkHealth, 500);
@@ -99,5 +114,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   cleanup();
+  unlistenUpdates?.then((off) => off());
 });
 </script>

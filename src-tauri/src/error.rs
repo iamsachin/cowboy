@@ -7,7 +7,6 @@ pub enum AppError {
     DbError(tokio_rusqlite::Error),
     BadRequest(String),
     SerializeError(serde_json::Error),
-    NotImplemented(String),
 }
 
 impl IntoResponse for AppError {
@@ -17,7 +16,6 @@ impl IntoResponse for AppError {
             AppError::DbError(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::SerializeError(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-            AppError::NotImplemented(msg) => (StatusCode::NOT_IMPLEMENTED, msg),
         };
         let body = axum::Json(json!({ "error": message }));
         (status, body).into_response()

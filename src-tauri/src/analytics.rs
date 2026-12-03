@@ -1,4 +1,5 @@
 use axum::{extract::Query, extract::State, routing::get, Json, Router};
+use chrono::{DateTime, Duration, DurationRound, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use tokio_rusqlite::params;
@@ -17,6 +18,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/analytics/heatmap", get(heatmap))
         .route("/api/analytics/project-stats", get(project_stats))
         .route("/api/analytics/token-rate", get(token_rate))
+        .route("/api/analytics/usage-window", get(usage_window))
         .route("/api/analytics/filters", get(filters))
         .route(
             "/api/analytics/subagents/top-conversations",
@@ -1141,6 +1143,88 @@ async fn token_rate(
     Ok(Json(rows))
 }
 
+// ── 5-hour usage windows ──────────────────────────────────────────────
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct UsageWindow {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    tokens: i64,
+    cost: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UsageWindowResponse {
+    current: Option<UsageWindow>,
+    /// Most expensive earlier window in the last 30 days
+    peak_cost: f64,
+    month_cost: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UsageWindowParams {
+    /// Start of the month in the viewer's time zone
+    month_start: DateTime<Utc>,
+}
+
+/// Group usage (oldest first) into 5-hour windows. A window opens at the top of the hour of the
+/// first message after the previous one ended. This estimates Claude's limit window; the logs
+/// don't record the real one.
+fn group_windows(rows: impl IntoIterator<Item = (DateTime<Utc>, i64, f64)>) -> Vec<UsageWindow> {
+    let mut windows: Vec<UsageWindow> = Vec::new();
+    for (at, tokens, cost) in rows {
+        match windows.last_mut() {
+            Some(w) if at < w.end => {
+                w.tokens += tokens;
+                w.cost += cost;
+            }
+            _ => {
+                let start = at.duration_trunc(Duration::hours(1)).unwrap_or(at);
+                windows.push(UsageWindow { start, end: start + Duration::hours(5), tokens, cost });
+            }
+        }
+    }
+    windows
+}
+
+async fn usage_window(
+    State(state): State<AppState>,
+    Query(params): Query<UsageWindowParams>,
+) -> Result<Json<UsageWindowResponse>, AppError> {
+    let now = Utc::now();
+    let since = params.month_start.min(now - Duration::days(30));
+    let rows: Vec<(DateTime<Utc>, i64, f64)> = state
+        .db
+        .call(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens
+                 FROM token_usage WHERE created_at >= ?1 ORDER BY created_at",
+            )?;
+            let rows = stmt
+                .query_map([since.format("%Y-%m-%dT%H:%M:%S").to_string()], |r| {
+                    let (model, i, o, cr, cc, cc1h): (String, i64, i64, i64, i64, i64) =
+                        (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
+                    let cost = pricing::calculate_cost(&model, i, o, cr, cc, cc1h).map_or(0.0, |c| c.cost);
+                    Ok((r.get::<_, String>(0)?, i + o + cr + cc, cost))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|(at, tokens, cost)| Some((at.parse().ok()?, tokens, cost)))
+                .collect())
+        })
+        .await?;
+
+    let month_cost = rows.iter().filter(|r| r.0 >= params.month_start).map(|r| r.2).sum();
+    let mut windows = group_windows(rows);
+    let current = windows.pop_if(|w| w.end > now);
+    let peak_cost = windows.iter().map(|w| w.cost).fold(0.0, f64::max);
+    Ok(Json(UsageWindowResponse { current, peak_cost, month_cost }))
+}
+
 // ── Top Sub-agent-heavy Conversations (IMPR-9) ────────────────────────
 
 async fn top_subagent_conversations(
@@ -1282,4 +1366,24 @@ async fn recent_subagents(
         .await?;
 
     Ok(Json(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_usage_into_five_hour_windows() {
+        let at = |t: &str| format!("2026-11-01T{t}Z").parse::<DateTime<Utc>>().unwrap();
+        let windows = group_windows([
+            (at("09:40:00"), 10, 1.0),
+            (at("13:59:59"), 10, 2.0),
+            (at("14:00:00"), 10, 4.0), // first window ended at 14:00
+            (at("22:15:00"), 10, 8.0),
+        ]);
+        let got: Vec<_> = windows.iter().map(|w| (w.start, w.cost)).collect();
+        assert_eq!(got, [(at("09:00:00"), 3.0), (at("14:00:00"), 4.0), (at("22:00:00"), 8.0)]);
+        assert_eq!(windows[0].end, at("14:00:00"));
+        assert_eq!(windows[0].tokens, 20);
+    }
 }

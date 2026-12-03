@@ -19,11 +19,12 @@
           <li class="menu-title truncate" :title="p.path">{{ projectLabel(p.project) }}</li>
           <li v-for="f in p.files" :key="f.name">
             <a
+              class="grid-cols-[auto_minmax(0,1fr)]"
               :class="{ active: selected?.project === p.project && selected?.file === f.name }"
               @click="select(p.project, f.name)"
             >
               <FileText class="w-3.5 h-3.5 shrink-0" />
-              <span class="truncate">{{ f.name }}</span>
+              <span class="truncate min-w-0" :title="f.name">{{ f.name }}</span>
             </a>
           </li>
         </template>

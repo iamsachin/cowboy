@@ -5,29 +5,11 @@ export interface SettingsResponse {
   id: number;
   claudeCodePath: string;
   claudeCodeEnabled: boolean;
-  syncEnabled: boolean;
-  syncUrl: string;
-  syncFrequency: number;
-  syncCategories: string[];
-  lastSyncAt: string | null;
-  lastSyncError: string | null;
-  lastSyncSuccess: boolean | null;
-  serverPort: number;
 }
 
 export interface PathValidationResult {
   valid: boolean;
   fileCount: number;
-  message: string;
-}
-
-export interface TestSyncResult {
-  success: boolean;
-  status?: number;
-  error?: string;
-}
-
-export interface SyncNowResult {
   message: string;
 }
 
@@ -59,8 +41,6 @@ export function useSettings() {
   const loading = ref(false);
   const saving = ref(false);
   const pathValidation = ref<Record<string, PathValidationResult>>({});
-  const testResult = ref<TestSyncResult | null>(null);
-  const syncNowResult = ref<SyncNowResult | null>(null);
 
   // Data management state
   const dbStats = ref<DbStats | null>(null);
@@ -192,49 +172,6 @@ export function useSettings() {
     }
   }
 
-  async function saveSyncSettings(data: {
-    syncEnabled: boolean;
-    syncUrl: string;
-    syncFrequency: number;
-    syncCategories: string[];
-  }): Promise<boolean> {
-    saving.value = true;
-    try {
-      const res = await fetch(`${API_BASE}/api/settings/sync`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error(`Save sync settings failed: ${res.status}`);
-      settings.value = await res.json();
-      return true;
-    } catch (e) {
-      console.error('Failed to save sync settings:', e);
-      return false;
-    } finally {
-      saving.value = false;
-    }
-  }
-
-  async function savePortSettings(data: { serverPort: number }): Promise<boolean> {
-    saving.value = true;
-    try {
-      const res = await fetch(`${API_BASE}/api/settings/port`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error(`Save port settings failed: ${res.status}`);
-      settings.value = await res.json();
-      return true;
-    } catch (e) {
-      console.error('Failed to save port settings:', e);
-      return false;
-    } finally {
-      saving.value = false;
-    }
-  }
-
   async function validatePath(path: string, agent: string): Promise<void> {
     try {
       const res = await fetch(`${API_BASE}/api/settings/validate-path`, {
@@ -250,37 +187,6 @@ export function useSettings() {
     }
   }
 
-  async function testConnection(url: string): Promise<void> {
-    testResult.value = null;
-    try {
-      const res = await fetch(`${API_BASE}/api/settings/test-sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
-      });
-      if (!res.ok) throw new Error(`Test connection failed: ${res.status}`);
-      testResult.value = await res.json();
-    } catch (e) {
-      console.error('Failed to test connection:', e);
-      testResult.value = { success: false, error: (e as Error).message };
-    }
-  }
-
-  async function triggerSyncNow(): Promise<void> {
-    syncNowResult.value = null;
-    try {
-      const res = await fetch(`${API_BASE}/api/settings/sync-now`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (!res.ok) throw new Error(`Sync now failed: ${res.status}`);
-      syncNowResult.value = await res.json();
-    } catch (e) {
-      console.error('Failed to trigger sync:', e);
-      syncNowResult.value = { message: (e as Error).message };
-    }
-  }
-
   onMounted(() => {
     fetchSettings();
   });
@@ -290,19 +196,13 @@ export function useSettings() {
     loading,
     saving,
     pathValidation,
-    testResult,
-    syncNowResult,
     dbStats,
     clearing,
     dataActionResult,
     ingestionStatus,
     fetchSettings,
     saveAgentSettings,
-    saveSyncSettings,
-    savePortSettings,
     validatePath,
-    testConnection,
-    triggerSyncNow,
     fetchDbStats,
     clearDatabase,
     refreshDatabase,

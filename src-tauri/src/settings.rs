@@ -15,14 +15,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/settings", get(get_settings))
         .route("/api/settings/agent", put(update_agent))
-        .route("/api/settings/sync", put(update_sync))
-        .route("/api/settings/port", put(update_port))
         .route("/api/settings/validate-path", post(validate_path))
         .route("/api/settings/clear-db", delete(clear_db))
         .route("/api/settings/db-stats", get(db_stats))
         .route("/api/settings/refresh-db", post(refresh_db))
-        .route("/api/settings/test-sync", post(test_sync))
-        .route("/api/settings/sync-now", post(sync_now))
 }
 
 // ── Response Structs ────────────────────────────────────────────────
@@ -33,14 +29,6 @@ pub struct SettingsResponse {
     pub id: i64,
     pub claude_code_path: String,
     pub claude_code_enabled: bool,
-    pub sync_enabled: bool,
-    pub sync_url: String,
-    pub sync_frequency: i64,
-    pub sync_categories: Vec<String>,
-    pub last_sync_at: Option<String>,
-    pub last_sync_error: Option<String>,
-    pub last_sync_success: Option<bool>,
-    pub server_port: i64,
 }
 
 #[derive(Deserialize)]
@@ -48,21 +36,6 @@ pub struct SettingsResponse {
 struct AgentSettingsBody {
     claude_code_path: String,
     claude_code_enabled: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SyncSettingsBody {
-    sync_enabled: bool,
-    sync_url: String,
-    sync_frequency: i64,
-    sync_categories: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PortSettingsBody {
-    server_port: i64,
 }
 
 #[derive(Deserialize)]
@@ -112,31 +85,13 @@ fn expand_tilde(path: &str) -> String {
     path.to_string()
 }
 
-const SETTINGS_COLUMNS: &str =
-    "id, claude_code_path, claude_code_enabled, \
-     sync_enabled, sync_url, sync_frequency, sync_categories, \
-     last_sync_at, last_sync_error, last_sync_success, server_port";
+const SETTINGS_COLUMNS: &str = "id, claude_code_path, claude_code_enabled";
 
 fn map_settings_row(row: &tokio_rusqlite::rusqlite::Row) -> tokio_rusqlite::rusqlite::Result<SettingsResponse> {
-    let sync_categories_str: String = row.get(6)?;
-    let sync_categories: Vec<String> =
-        serde_json::from_str(&sync_categories_str).unwrap_or_default();
-
-    let last_sync_success_int: Option<i32> = row.get(9)?;
-    let last_sync_success = last_sync_success_int.map(|v| v != 0);
-
     Ok(SettingsResponse {
         id: row.get(0)?,
         claude_code_path: row.get(1)?,
         claude_code_enabled: row.get::<_, i32>(2)? != 0,
-        sync_enabled: row.get::<_, i32>(3)? != 0,
-        sync_url: row.get(4)?,
-        sync_frequency: row.get(5)?,
-        sync_categories,
-        last_sync_at: row.get(7)?,
-        last_sync_error: row.get(8)?,
-        last_sync_success,
-        server_port: row.get(10)?,
     })
 }
 
@@ -155,13 +110,8 @@ fn get_or_seed_settings(
             let default_claude_path = format!("{}/.claude/projects", home);
 
             conn.execute(
-                "INSERT INTO settings (id, claude_code_path, claude_code_enabled,
-                    sync_enabled, sync_url, sync_frequency, sync_categories, server_port)
-                 VALUES (1, ?1, 1, 0, '', 900, ?2, 8123)",
-                tokio_rusqlite::rusqlite::params![
-                    default_claude_path,
-                    r#"["conversations","messages","toolCalls","tokenUsage","plans"]"#,
-                ],
+                "INSERT INTO settings (id, claude_code_path, claude_code_enabled) VALUES (1, ?1, 1)",
+                [default_claude_path],
             )?;
 
             conn.query_row(&select_sql, [], map_settings_row)
@@ -244,70 +194,6 @@ async fn update_agent(
             s.running = false;
         }
     });
-
-    Ok(Json(settings))
-}
-
-/// PUT /api/settings/sync
-async fn update_sync(
-    State(state): State<AppState>,
-    Json(body): Json<SyncSettingsBody>,
-) -> Result<Json<SettingsResponse>, AppError> {
-    let sync_enabled = body.sync_enabled;
-    let sync_url = body.sync_url;
-    let sync_frequency = body.sync_frequency;
-    let sync_categories_json =
-        serde_json::to_string(&body.sync_categories).unwrap_or_else(|_| "[]".to_string());
-
-    let settings = state
-        .db
-        .call(move |conn| {
-            // Ensure settings row exists
-            get_or_seed_settings(conn)?;
-
-            conn.execute(
-                "UPDATE settings SET sync_enabled = ?1, sync_url = ?2,
-                    sync_frequency = ?3, sync_categories = ?4 WHERE id = 1",
-                tokio_rusqlite::rusqlite::params![
-                    sync_enabled as i32,
-                    sync_url,
-                    sync_frequency,
-                    sync_categories_json,
-                ],
-            )?;
-
-            Ok(get_or_seed_settings(conn)?)
-        })
-        .await?;
-
-    // Broadcast settings:changed event
-    crate::websocket::broadcast_event(&state, "settings:changed", None);
-
-    Ok(Json(settings))
-}
-
-/// PUT /api/settings/port
-async fn update_port(
-    State(state): State<AppState>,
-    Json(body): Json<PortSettingsBody>,
-) -> Result<Json<SettingsResponse>, AppError> {
-    let port = body.server_port;
-
-    let settings = state
-        .db
-        .call(move |conn| {
-            get_or_seed_settings(conn)?;
-
-            conn.execute(
-                "UPDATE settings SET server_port = ?1 WHERE id = 1",
-                tokio_rusqlite::rusqlite::params![port],
-            )?;
-
-            Ok(get_or_seed_settings(conn)?)
-        })
-        .await?;
-
-    crate::websocket::broadcast_event(&state, "settings:changed", None);
 
     Ok(Json(settings))
 }
@@ -545,18 +431,4 @@ async fn refresh_db(
     });
 
     Ok(Json(serde_json::json!({"message": "Database refresh started"})))
-}
-
-/// POST /api/settings/test-sync -- 501 stub
-async fn test_sync() -> Result<(), AppError> {
-    Err(AppError::NotImplemented(
-        "Remote sync out of scope for v3.0".into(),
-    ))
-}
-
-/// POST /api/settings/sync-now -- 501 stub
-async fn sync_now() -> Result<(), AppError> {
-    Err(AppError::NotImplemented(
-        "Remote sync out of scope for v3.0".into(),
-    ))
 }

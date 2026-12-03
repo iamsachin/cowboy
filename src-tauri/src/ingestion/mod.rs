@@ -1205,6 +1205,7 @@ mod tests {
                 c.execute("INSERT INTO conversations (id, agent, title, created_at, updated_at) VALUES (?1, 'claude-code', 'please read it', 'x', 'x')", [&conv])?;
                 c.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES (?1, ?2, 'assistant', 'x')", [&part, &conv])?;
                 c.execute("INSERT INTO tool_calls (id, message_id, conversation_id, name, created_at) VALUES (?1, ?2, ?3, 'Read', 'x')", [&generate_id(&[&conv, "t1"]), &part, &conv])?;
+                c.execute("INSERT INTO plans (id, conversation_id, source_message_id, title, total_steps, created_at) VALUES ('p', ?1, ?2, 'Plan', 1, 'x')", [&conv, &part])?;
                 c.execute("INSERT INTO token_usage (id, conversation_id, message_id, model, output_tokens, created_at) VALUES (?1, ?2, ?3, 'claude-opus-5-5', 5, 'x')", [&generate_id(&[&conv, "m1"]), &conv, &part])
             })
             .await

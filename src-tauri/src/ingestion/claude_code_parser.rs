@@ -308,8 +308,9 @@ fn process_assistant_chunk(
         accumulator.later_uuids.push(uuid.to_string());
     }
 
+    let streaming = accumulator.stop_reason.is_empty();
     for block in content_blocks {
-        merge_block(&mut accumulator.content_blocks, block);
+        merge_block(&mut accumulator.content_blocks, block, streaming);
     }
 
     // Track earliest timestamp
@@ -333,13 +334,15 @@ fn process_assistant_chunk(
     }
 }
 
-/// Add a block to a message. Current logs write one block per line; older ones repeated the
-/// whole message so far, so a block that extends one we already have replaces it.
-fn merge_block(blocks: &mut Vec<ContentBlock>, new: ContentBlock) {
+/// Add a block to a message. Logs write one finished block per line. While a message is still
+/// `streaming` (no stop_reason yet), a line may instead repeat earlier text with more added,
+/// which replaces it.
+fn merge_block(blocks: &mut Vec<ContentBlock>, new: ContentBlock, streaming: bool) {
+    let extends = |old: &str, new: &str| streaming && !old.is_empty() && new.starts_with(old);
     let existing = blocks.iter_mut().find(|old| match (&**old, &new) {
-        (ContentBlock::Text { text: a }, ContentBlock::Text { text: b }) => b.starts_with(a.as_str()),
+        (ContentBlock::Text { text: a }, ContentBlock::Text { text: b }) => extends(a, b),
         (ContentBlock::Thinking { thinking: a }, ContentBlock::Thinking { thinking: b }) => {
-            b.starts_with(a.as_str())
+            extends(a, b)
         }
         (ContentBlock::ToolUse { id: a, .. }, ContentBlock::ToolUse { id: b, .. }) => a == b,
         (
@@ -506,7 +509,8 @@ mod tests {
         };
         let content = [
             line("a1", r#"{"type":"thinking","thinking":"hmm"}"#),
-            line("a2", r#"{"type":"text","text":"Reading both."}"#),
+            line("a2", r#"{"type":"text","text":"Reading"}"#),
+            line("a5", r#"{"type":"text","text":"Reading both."}"#),
             line("a3", r#"{"type":"tool_use","id":"t1","name":"Read","input":{}}"#),
             line("a4", r#"{"type":"tool_use","id":"t2","name":"Bash","input":{}}"#),
         ]
@@ -515,10 +519,10 @@ mod tests {
 
         assert_eq!(result.assistant_messages.len(), 1);
         let msg = &result.assistant_messages[0];
-        assert_eq!(msg.content_blocks.len(), 4);
+        assert_eq!(msg.content_blocks.len(), 5);
         assert_eq!(msg.tool_use_blocks.len(), 2);
         assert_eq!(msg.first_uuid, "a1");
-        assert_eq!(msg.later_uuids, ["a2", "a3", "a4"]);
+        assert_eq!(msg.later_uuids, ["a2", "a5", "a3", "a4"]);
     }
 
     #[test]

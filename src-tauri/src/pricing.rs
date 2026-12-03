@@ -51,6 +51,7 @@ pub fn calculate_cost(
         .iter()
         .find(|(key, _)| matches_key(model, key))
         .map(|(_, v)| v)?;
+    let cache_creation_1h_tokens = cache_creation_1h_tokens.min(cache_creation_tokens);
 
     let cost = ((input_tokens as f64 * pricing.input_per_m_tok)
         + (output_tokens as f64 * pricing.output_per_m_tok)

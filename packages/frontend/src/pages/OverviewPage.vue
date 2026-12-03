@@ -39,6 +39,11 @@
     </div>
 
     <template v-else>
+      <div v-if="overview?.unpricedModels.length" role="alert" class="alert alert-warning text-sm">
+        <TriangleAlert class="w-4 h-4" />
+        <span>Estimated cost is too low: Cowboy has no price for {{ overview.unpricedModels.join(', ') }}. Updating Cowboy may fix this.</span>
+      </div>
+
       <!-- KPI Cards Grid -->
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard
@@ -106,7 +111,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Coins, DollarSign, MessageSquare, CalendarDays } from 'lucide-vue-next';
+import { Coins, DollarSign, MessageSquare, CalendarDays, TriangleAlert } from 'lucide-vue-next';
 import KpiCard from '../components/KpiCard.vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
 import TokenChart from '../components/TokenChart.vue';

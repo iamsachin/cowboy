@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use tokio::fs::File;
-use tokio::io::{AsyncBufReadExt, AsyncSeekExt, BufReader};
+use std::io::{BufRead, BufReader};
+
+use serde::Deserialize;
 
 use super::types::{
     AssistantMessageData, CompactionEventData, ContentBlock, ParseResult, TokenUsageRaw,
@@ -11,38 +12,45 @@ use super::types::{
 
 struct ChunkAccumulator {
     first_uuid: String,
+    later_uuids: Vec<String>,
     message_id: String,
     earliest_timestamp: String,
     model: String,
     content_blocks: Vec<ContentBlock>,
-    tool_use_blocks: Vec<ToolUseBlock>,
     final_usage: Option<TokenUsageRaw>,
     stop_reason: String,
 }
 
 // ── Main parser ─────────────────────────────────────────────────────────
 
-/// Parse a Claude Code JSONL file line-by-line using streaming I/O.
-/// Reconstructs multi-chunk assistant messages into single messages,
-/// extracting token usage from the final chunk only.
+/// The top-level fields we use. Everything else (e.g. `toolUseResult`, which can hold
+/// megabytes of file contents) is skipped without being built in memory.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LogLine {
+    r#type: Option<String>,
+    uuid: Option<String>,
+    session_id: Option<String>,
+    timestamp: Option<String>,
+    #[serde(default)]
+    is_compact_summary: Option<bool>,
+    message: Option<serde_json::Value>,
+    ai_title: Option<String>,
+    custom_title: Option<String>,
+}
+
+/// Parse a whole Claude Code JSONL file on a blocking thread.
 ///
-/// When `from_offset > 0`, seeks to that byte position before reading,
-/// enabling incremental parsing of append-only JSONL files.
-/// Returns the parse result and the byte offset at end of file.
+/// Always reads from the start: one message spans several lines and tool results arrive
+/// later than their calls, so resuming mid-file splits or loses them.
 pub async fn parse_jsonl_file(
     file_path: &str,
 ) -> Result<ParseResult, Box<dyn std::error::Error + Send + Sync>> {
-    let (result, _offset) = parse_jsonl_file_incremental(file_path, 0).await?;
-    Ok(result)
+    let file = std::fs::File::open(file_path)?;
+    Ok(tokio::task::spawn_blocking(move || parse_jsonl(BufReader::new(file))).await??)
 }
 
-/// Incremental variant: parses from `from_offset` bytes into the file.
-/// Returns `(ParseResult, new_offset)` where `new_offset` is the byte position
-/// at end of file, suitable for passing as `from_offset` on the next call.
-pub async fn parse_jsonl_file_incremental(
-    file_path: &str,
-    from_offset: u64,
-) -> Result<(ParseResult, u64), Box<dyn std::error::Error + Send + Sync>> {
+fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
     let mut result = ParseResult {
         session_id: None,
         user_messages: Vec::new(),
@@ -50,206 +58,71 @@ pub async fn parse_jsonl_file_incremental(
         compaction_events: Vec::new(),
         skipped_lines: 0,
         timestamps: Vec::new(),
+        ai_title: None,
+        custom_title: None,
     };
-
-    let mut file = File::open(file_path).await?;
-
-    // Seek to the stored offset for incremental parsing
-    if from_offset > 0 {
-        file.seek(std::io::SeekFrom::Start(from_offset)).await?;
-    }
-
-    let reader = BufReader::new(file);
-    let mut lines = reader.lines();
-
     // Map of message.id -> accumulated chunks for assistant reconstruction
     let mut chunk_map: HashMap<String, ChunkAccumulator> = HashMap::new();
+    let mut buf = Vec::new();
 
-    while let Some(line) = lines.next_line().await? {
-        // Skip empty lines
-        if line.trim().is_empty() {
+    loop {
+        buf.clear();
+        // Bytes, not String: a half-written last line may end inside a UTF-8 character
+        if reader.read_until(b'\n', &mut buf)? == 0 {
+            break;
+        }
+        let Ok(line) = serde_json::from_slice::<LogLine>(&buf) else {
             result.skipped_lines += 1;
             continue;
-        }
+        };
+        let uuid = line.uuid.unwrap_or_default();
+        let timestamp = line.timestamp.unwrap_or_default();
+        let message = line.message.as_ref();
 
-        // Try to parse JSON
-        let parsed: serde_json::Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => {
+        match line.r#type.as_deref() {
+            Some("user") => {
+                if line.is_compact_summary.unwrap_or(false) {
+                    result.compaction_events.push(CompactionEventData {
+                        uuid: uuid.clone(),
+                        timestamp: timestamp.clone(),
+                        summary: message
+                            .and_then(|m| m.get("content"))
+                            .and_then(|c| c.as_str())
+                            .map(|s| s.to_string()),
+                    });
+                }
+                process_user_line(&mut result, &uuid, &timestamp, message);
+            }
+            Some("assistant") => {
+                process_assistant_chunk(&mut chunk_map, &uuid, &timestamp, message)
+            }
+            // Titles are re-logged as they change; the last one wins
+            Some("ai-title") => {
+                result.ai_title = line.ai_title.or(result.ai_title);
+                continue;
+            }
+            Some("custom-title") => {
+                result.custom_title = line.custom_title.or(result.custom_title);
+                continue;
+            }
+            _ => {
                 result.skipped_lines += 1;
                 continue;
             }
-        };
-
-        let line_type = match parsed.get("type").and_then(|v| v.as_str()) {
-            Some(t) => t.to_string(),
-            None => {
-                result.skipped_lines += 1;
-                continue;
-            }
-        };
-
-        // Skip lines that are not user or assistant
-        if line_type != "user" && line_type != "assistant" {
-            result.skipped_lines += 1;
-            continue;
         }
 
-        let uuid = parsed
-            .get("uuid")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let session_id = parsed
-            .get("sessionId")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let timestamp = parsed
-            .get("timestamp")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        // Capture sessionId from first line that has it
-        if result.session_id.is_none() {
-            if let Some(ref sid) = session_id {
-                result.session_id = Some(sid.clone());
-            }
-        }
-
-        // Record timestamp
-        result.timestamps.push(timestamp.clone());
-
-        let message = parsed.get("message");
-
-        if line_type == "user" {
-            // Detect compaction summary before normal user processing
-            let is_compact = parsed
-                .get("isCompactSummary")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-
-            if is_compact {
-                let summary_content = message
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_str())
-                    .map(|s| s.to_string());
-                result.compaction_events.push(CompactionEventData {
-                    uuid: uuid.clone(),
-                    timestamp: timestamp.clone(),
-                    summary: summary_content,
-                });
-            }
-
-            process_user_line(&mut result, &uuid, &timestamp, message);
-        } else if line_type == "assistant" {
-            process_assistant_chunk(&mut chunk_map, &uuid, &timestamp, message);
-        }
+        result.session_id = result.session_id.or(line.session_id);
+        result.timestamps.push(timestamp);
     }
 
-    // Reconstruct assistant messages from accumulated chunks
     reconstruct_assistant_messages(&mut result, chunk_map);
-
-    // Get final file position for next incremental call
-    let end_offset = tokio::fs::metadata(file_path).await?.len();
-
-    Ok((result, end_offset))
+    Ok(result)
 }
 
 /// Parse JSONL content from a string (for testing).
-pub fn parse_jsonl_content(
-    content: &str,
-) -> Result<ParseResult, Box<dyn std::error::Error + Send + Sync>> {
-    let mut result = ParseResult {
-        session_id: None,
-        user_messages: Vec::new(),
-        assistant_messages: Vec::new(),
-        compaction_events: Vec::new(),
-        skipped_lines: 0,
-        timestamps: Vec::new(),
-    };
-
-    let mut chunk_map: HashMap<String, ChunkAccumulator> = HashMap::new();
-
-    for line in content.lines() {
-        if line.trim().is_empty() {
-            result.skipped_lines += 1;
-            continue;
-        }
-
-        let parsed: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => {
-                result.skipped_lines += 1;
-                continue;
-            }
-        };
-
-        let line_type = match parsed.get("type").and_then(|v| v.as_str()) {
-            Some(t) => t.to_string(),
-            None => {
-                result.skipped_lines += 1;
-                continue;
-            }
-        };
-
-        if line_type != "user" && line_type != "assistant" {
-            result.skipped_lines += 1;
-            continue;
-        }
-
-        let uuid = parsed
-            .get("uuid")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let session_id = parsed
-            .get("sessionId")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let timestamp = parsed
-            .get("timestamp")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        if result.session_id.is_none() {
-            if let Some(ref sid) = session_id {
-                result.session_id = Some(sid.clone());
-            }
-        }
-
-        result.timestamps.push(timestamp.clone());
-
-        let message = parsed.get("message");
-
-        if line_type == "user" {
-            let is_compact = parsed
-                .get("isCompactSummary")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-
-            if is_compact {
-                let summary_content = message
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_str())
-                    .map(|s| s.to_string());
-                result.compaction_events.push(CompactionEventData {
-                    uuid: uuid.clone(),
-                    timestamp: timestamp.clone(),
-                    summary: summary_content,
-                });
-            }
-
-            process_user_line(&mut result, &uuid, &timestamp, message);
-        } else if line_type == "assistant" {
-            process_assistant_chunk(&mut chunk_map, &uuid, &timestamp, message);
-        }
-    }
-
-    reconstruct_assistant_messages(&mut result, chunk_map);
-
-    Ok(result)
+#[cfg(test)]
+pub fn parse_jsonl_content(content: &str) -> std::io::Result<ParseResult> {
+    parse_jsonl(content.as_bytes())
 }
 
 // ── User line processing ────────────────────────────────────────────────
@@ -353,7 +226,6 @@ fn process_assistant_chunk(
         .to_string();
 
     let mut content_blocks = Vec::new();
-    let mut tool_use_blocks = Vec::new();
 
     if let Some(blocks) = msg.get("content").and_then(|c| c.as_array()) {
         for block in blocks {
@@ -392,12 +264,7 @@ fn process_assistant_chunk(
                         .cloned()
                         .unwrap_or(serde_json::Value::Null);
 
-                    content_blocks.push(ContentBlock::ToolUse {
-                        id: id.clone(),
-                        name: name.clone(),
-                        input: input.clone(),
-                    });
-                    tool_use_blocks.push(ToolUseBlock { id, name, input });
+                    content_blocks.push(ContentBlock::ToolUse { id, name, input });
                 }
                 "tool_result" => {
                     let tool_use_id = block
@@ -427,23 +294,22 @@ fn process_assistant_chunk(
     let accumulator = chunk_map.entry(message_id.clone()).or_insert_with(|| {
         ChunkAccumulator {
             first_uuid: uuid.to_string(),
+            later_uuids: Vec::new(),
             message_id: message_id.clone(),
             earliest_timestamp: timestamp.to_string(),
             model: model.clone(),
             content_blocks: Vec::new(),
-            tool_use_blocks: Vec::new(),
             final_usage: None,
             stop_reason: String::new(),
         }
     });
 
-    // Each streaming chunk contains the FULL content up to that point (cumulative, not delta).
-    // Replace, don't append -- the last chunk has the complete content.
-    if !content_blocks.is_empty() {
-        accumulator.content_blocks = content_blocks;
+    if uuid != accumulator.first_uuid {
+        accumulator.later_uuids.push(uuid.to_string());
     }
-    if !tool_use_blocks.is_empty() {
-        accumulator.tool_use_blocks = tool_use_blocks;
+
+    for block in content_blocks {
+        merge_block(&mut accumulator.content_blocks, block);
     }
 
     // Track earliest timestamp
@@ -467,6 +333,27 @@ fn process_assistant_chunk(
     }
 }
 
+/// Add a block to a message. Current logs write one block per line; older ones repeated the
+/// whole message so far, so a block that extends one we already have replaces it.
+fn merge_block(blocks: &mut Vec<ContentBlock>, new: ContentBlock) {
+    let existing = blocks.iter_mut().find(|old| match (&**old, &new) {
+        (ContentBlock::Text { text: a }, ContentBlock::Text { text: b }) => b.starts_with(a.as_str()),
+        (ContentBlock::Thinking { thinking: a }, ContentBlock::Thinking { thinking: b }) => {
+            b.starts_with(a.as_str())
+        }
+        (ContentBlock::ToolUse { id: a, .. }, ContentBlock::ToolUse { id: b, .. }) => a == b,
+        (
+            ContentBlock::ToolResult { tool_use_id: a, .. },
+            ContentBlock::ToolResult { tool_use_id: b, .. },
+        ) => a == b,
+        _ => false,
+    });
+    match existing {
+        Some(old) => *old = new,
+        None => blocks.push(new),
+    }
+}
+
 // ── Reconstruction ──────────────────────────────────────────────────────
 
 fn reconstruct_assistant_messages(
@@ -478,13 +365,26 @@ fn reconstruct_assistant_messages(
     accumulators.sort_by(|a, b| a.earliest_timestamp.cmp(&b.earliest_timestamp));
 
     for acc in accumulators {
+        let tool_use_blocks = acc
+            .content_blocks
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, name, input } => Some(ToolUseBlock {
+                    id: id.clone(),
+                    name: name.clone(),
+                    input: input.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
         result.assistant_messages.push(AssistantMessageData {
             first_uuid: acc.first_uuid,
+            later_uuids: acc.later_uuids,
             message_id: acc.message_id,
             timestamp: acc.earliest_timestamp,
             model: acc.model,
             content_blocks: acc.content_blocks,
-            tool_use_blocks: acc.tool_use_blocks,
+            tool_use_blocks,
             usage: acc.final_usage,
             stop_reason: acc.stop_reason,
         });
@@ -595,6 +495,51 @@ mod tests {
         assert_eq!(msg.first_uuid, "a1");
         assert_eq!(msg.timestamp, "2024-01-01T10:00:00Z"); // earliest
         assert!(msg.usage.is_some()); // from final chunk only
+    }
+
+    #[test]
+    fn one_block_per_line_keeps_every_block() {
+        let line = |uuid: &str, block: &str| {
+            format!(
+                r#"{{"type":"assistant","uuid":"{uuid}","sessionId":"s1","timestamp":"2026-01-01T10:00:00Z","message":{{"id":"m1","model":"claude-opus-5-5","content":[{block}],"stop_reason":"tool_use","usage":{{"input_tokens":10,"output_tokens":5}}}}}}"#
+            )
+        };
+        let content = [
+            line("a1", r#"{"type":"thinking","thinking":"hmm"}"#),
+            line("a2", r#"{"type":"text","text":"Reading both."}"#),
+            line("a3", r#"{"type":"tool_use","id":"t1","name":"Read","input":{}}"#),
+            line("a4", r#"{"type":"tool_use","id":"t2","name":"Bash","input":{}}"#),
+        ]
+        .join("\n");
+        let result = parse_jsonl_content(&content).unwrap();
+
+        assert_eq!(result.assistant_messages.len(), 1);
+        let msg = &result.assistant_messages[0];
+        assert_eq!(msg.content_blocks.len(), 4);
+        assert_eq!(msg.tool_use_blocks.len(), 2);
+        assert_eq!(msg.first_uuid, "a1");
+        assert_eq!(msg.later_uuids, ["a2", "a3", "a4"]);
+    }
+
+    #[test]
+    fn half_written_last_line_is_skipped() {
+        let mut bytes = br#"{"type":"user","uuid":"u1","timestamp":"t","message":{"content":"hi"}}
+{"type":"user","uuid":"u2","message":{"content":"caf"#
+            .to_vec();
+        bytes.push(0xC3); // first byte of a two-byte character
+        let result = parse_jsonl(&bytes[..]).unwrap();
+        assert_eq!(result.user_messages.len(), 1);
+        assert_eq!(result.skipped_lines, 1);
+    }
+
+    #[test]
+    fn last_title_wins() {
+        let content = r#"{"type":"ai-title","aiTitle":"First","sessionId":"s1"}
+{"type":"custom-title","customTitle":"Mine","sessionId":"s1"}
+{"type":"ai-title","aiTitle":"Second","sessionId":"s1"}"#;
+        let result = parse_jsonl_content(content).unwrap();
+        assert_eq!(result.ai_title.as_deref(), Some("Second"));
+        assert_eq!(result.custom_title.as_deref(), Some("Mine"));
     }
 
     #[test]

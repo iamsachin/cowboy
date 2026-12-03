@@ -1,6 +1,6 @@
 use axum::{extract::Query, extract::State, routing::get, Json, Router};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use tokio_rusqlite::params;
 
 use crate::error::AppError;
@@ -40,6 +40,8 @@ struct OverviewStats {
     total_cache_creation: i64,
     estimated_cost: f64,
     total_savings: f64,
+    /// Models with usage but no known price; their cost is missing from `estimated_cost`.
+    unpriced_models: BTreeSet<String>,
     conversation_count: i64,
     active_days: i64,
     trends: OverviewTrends,
@@ -208,6 +210,7 @@ struct PeriodStats {
     total_cache_creation: i64,
     estimated_cost: f64,
     total_savings: f64,
+    unpriced_models: BTreeSet<String>,
     conversation_count: i64,
     active_days: i64,
 }
@@ -329,7 +332,8 @@ async fn compute_period_stats(
                     SUM(token_usage.input_tokens),
                     SUM(token_usage.output_tokens),
                     SUM(token_usage.cache_read_tokens),
-                    SUM(token_usage.cache_creation_tokens)
+                    SUM(token_usage.cache_creation_tokens),
+                    SUM(token_usage.cache_creation_1h_tokens)
                 FROM token_usage
                 INNER JOIN conversations ON token_usage.conversation_id = conversations.id
                 WHERE conversations.created_at >= ?1
@@ -340,6 +344,7 @@ async fn compute_period_stats(
 
             let mut estimated_cost = 0.0_f64;
             let mut total_savings = 0.0_f64;
+            let mut unpriced_models = BTreeSet::new();
 
             if let Some(ref agent_val) = agent {
                 let mut stmt = conn.prepare(&cost_sql)?;
@@ -350,13 +355,16 @@ async fn compute_period_stats(
                         row.get::<_, i64>(2)?,
                         row.get::<_, i64>(3)?,
                         row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
                     ))
                 })?;
                 for row_result in rows {
-                    let (model, inp, outp, cr, cc) = row_result?;
-                    if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc) {
+                    let (model, inp, outp, cr, cc, cc1h) = row_result?;
+                    if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h) {
                         estimated_cost += cost_result.cost;
                         total_savings += cost_result.savings;
+                    } else if inp + outp + cr + cc > 0 {
+                        unpriced_models.insert(model);
                     }
                 }
             } else {
@@ -368,13 +376,16 @@ async fn compute_period_stats(
                         row.get::<_, i64>(2)?,
                         row.get::<_, i64>(3)?,
                         row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
                     ))
                 })?;
                 for row_result in rows {
-                    let (model, inp, outp, cr, cc) = row_result?;
-                    if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc) {
+                    let (model, inp, outp, cr, cc, cc1h) = row_result?;
+                    if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h) {
                         estimated_cost += cost_result.cost;
                         total_savings += cost_result.savings;
+                    } else if inp + outp + cr + cc > 0 {
+                        unpriced_models.insert(model);
                     }
                 }
             }
@@ -386,6 +397,7 @@ async fn compute_period_stats(
                 total_cache_creation,
                 estimated_cost,
                 total_savings,
+                unpriced_models,
                 conversation_count,
                 active_days,
             })
@@ -427,6 +439,7 @@ async fn overview(
         total_cache_creation: stats.total_cache_creation,
         estimated_cost: stats.estimated_cost,
         total_savings: stats.total_savings,
+        unpriced_models: stats.unpriced_models,
         conversation_count: stats.conversation_count,
         active_days: stats.active_days,
         trends: OverviewTrends {
@@ -488,7 +501,8 @@ async fn timeseries(
                     SUM(token_usage.output_tokens) as output_tokens,
                     SUM(token_usage.cache_read_tokens) as cache_read_tokens,
                     SUM(token_usage.cache_creation_tokens) as cache_creation_tokens,
-                    COUNT(DISTINCT token_usage.conversation_id) as conversation_count
+                    COUNT(DISTINCT token_usage.conversation_id) as conversation_count,
+                    SUM(token_usage.cache_creation_1h_tokens)
                 FROM token_usage
                 INNER JOIN conversations ON token_usage.conversation_id = conversations.id
                 WHERE conversations.created_at >= ?1
@@ -500,7 +514,7 @@ async fn timeseries(
 
             let mut stmt = conn.prepare(&sql)?;
 
-            let rows: Vec<(String, String, i64, i64, i64, i64, i64)> = if let Some(ref agent_val) = agent {
+            let rows: Vec<(String, String, i64, i64, i64, i64, i64, i64)> = if let Some(ref agent_val) = agent {
                 let mapped = stmt.query_map(params![from_c, to_inclusive, agent_val], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -510,6 +524,7 @@ async fn timeseries(
                         row.get::<_, i64>(4)?,
                         row.get::<_, i64>(5)?,
                         row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
                     ))
                 })?;
                 mapped.collect::<Result<Vec<_>, _>>()?
@@ -523,6 +538,7 @@ async fn timeseries(
                         row.get::<_, i64>(4)?,
                         row.get::<_, i64>(5)?,
                         row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
                     ))
                 })?;
                 mapped.collect::<Result<Vec<_>, _>>()?
@@ -531,8 +547,8 @@ async fn timeseries(
             // Aggregate per-model rows into per-period rows
             let mut period_map: HashMap<String, TimeSeriesPoint> = HashMap::new();
 
-            for (period, model, inp, outp, cr, cc, conv_count) in rows {
-                let cost_result = pricing::calculate_cost(&model, inp, outp, cr, cc);
+            for (period, model, inp, outp, cr, cc, conv_count, cc1h) in rows {
+                let cost_result = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h);
                 let cost = cost_result.map(|c| c.cost).unwrap_or(0.0);
 
                 let entry = period_map.entry(period.clone()).or_insert(TimeSeriesPoint {
@@ -883,7 +899,8 @@ async fn project_stats(
                             SUM(token_usage.input_tokens),
                             SUM(token_usage.output_tokens),
                             SUM(token_usage.cache_read_tokens),
-                            SUM(token_usage.cache_creation_tokens)
+                            SUM(token_usage.cache_creation_tokens),
+                    SUM(token_usage.cache_creation_1h_tokens)
                         FROM token_usage
                         INNER JOIN conversations ON token_usage.conversation_id = conversations.id
                         WHERE conversations.created_at >= ?1
@@ -899,7 +916,8 @@ async fn project_stats(
                             SUM(token_usage.input_tokens),
                             SUM(token_usage.output_tokens),
                             SUM(token_usage.cache_read_tokens),
-                            SUM(token_usage.cache_creation_tokens)
+                            SUM(token_usage.cache_creation_tokens),
+                    SUM(token_usage.cache_creation_1h_tokens)
                         FROM token_usage
                         INNER JOIN conversations ON token_usage.conversation_id = conversations.id
                         WHERE conversations.created_at >= ?1
@@ -913,7 +931,7 @@ async fn project_stats(
                 let mut total_cost = 0.0_f64;
                 {
                     let mut cost_stmt = conn.prepare(&cost_sql)?;
-                    let cost_rows: Vec<(String, i64, i64, i64, i64)> = if pr.project.is_some() {
+                    let cost_rows: Vec<(String, i64, i64, i64, i64, i64)> = if pr.project.is_some() {
                         if let Some(ref agent_val) = agent {
                             let mapped = cost_stmt.query_map(
                                 params![from, to_inclusive, agent_val, pr.project.as_ref().unwrap()],
@@ -924,6 +942,7 @@ async fn project_stats(
                                         row.get::<_, i64>(2)?,
                                         row.get::<_, i64>(3)?,
                                         row.get::<_, i64>(4)?,
+                                        row.get::<_, i64>(5)?,
                                     ))
                                 },
                             )?;
@@ -938,6 +957,7 @@ async fn project_stats(
                                         row.get::<_, i64>(2)?,
                                         row.get::<_, i64>(3)?,
                                         row.get::<_, i64>(4)?,
+                                        row.get::<_, i64>(5)?,
                                     ))
                                 },
                             )?;
@@ -953,6 +973,7 @@ async fn project_stats(
                                     row.get::<_, i64>(2)?,
                                     row.get::<_, i64>(3)?,
                                     row.get::<_, i64>(4)?,
+                                    row.get::<_, i64>(5)?,
                                 ))
                             },
                         )?;
@@ -967,14 +988,15 @@ async fn project_stats(
                                     row.get::<_, i64>(2)?,
                                     row.get::<_, i64>(3)?,
                                     row.get::<_, i64>(4)?,
+                                    row.get::<_, i64>(5)?,
                                 ))
                             },
                         )?;
                         mapped.collect::<Result<Vec<_>, _>>()?
                     };
 
-                    for (model, inp, outp, cr, cc) in cost_rows {
-                        if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc) {
+                    for (model, inp, outp, cr, cc, cc1h) in cost_rows {
+                        if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h) {
                             total_cost += cost_result.cost;
                         }
                     }

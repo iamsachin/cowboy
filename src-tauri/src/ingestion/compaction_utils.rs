@@ -75,6 +75,7 @@ mod tests {
         let msgs = vec![
             AssistantMessageData {
                 first_uuid: "u1".to_string(),
+                later_uuids: vec![],
                 message_id: "m1".to_string(),
                 timestamp: "2024-01-01T10:00:00Z".to_string(),
                 model: "claude-3".to_string(),
@@ -85,11 +86,13 @@ mod tests {
                     output_tokens: 500,
                     cache_read_input_tokens: Some(200),
                     cache_creation_input_tokens: Some(100),
+                    cache_creation: None,
                 }),
                 stop_reason: "end_turn".to_string(),
             },
             AssistantMessageData {
                 first_uuid: "u2".to_string(),
+                later_uuids: vec![],
                 message_id: "m2".to_string(),
                 timestamp: "2024-01-01T12:00:00Z".to_string(),
                 model: "claude-3".to_string(),
@@ -100,6 +103,7 @@ mod tests {
                     output_tokens: 200,
                     cache_read_input_tokens: Some(50),
                     cache_creation_input_tokens: None,
+                    cache_creation: None,
                 }),
                 stop_reason: "end_turn".to_string(),
             },

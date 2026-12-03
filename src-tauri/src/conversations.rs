@@ -242,6 +242,7 @@ struct PerModelTokenRow {
     output_tokens: i64,
     cache_read_tokens: i64,
     cache_creation_tokens: i64,
+    cache_creation_1h_tokens: i64,
 }
 
 // ── Conversation List Handler ───────────────────────────────────────
@@ -440,7 +441,7 @@ async fn conversation_list(
             let per_model_tokens = if !conv_ids.is_empty() {
                 let placeholders: String = conv_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
                 let pm_sql = format!(
-                    "SELECT conversation_id, model, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(cache_read_tokens) as cache_read_tokens, SUM(cache_creation_tokens) as cache_creation_tokens
+                    "SELECT conversation_id, model, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(cache_read_tokens) as cache_read_tokens, SUM(cache_creation_tokens) as cache_creation_tokens, SUM(cache_creation_1h_tokens)
                      FROM token_usage
                      WHERE conversation_id IN ({})
                      GROUP BY conversation_id, model",
@@ -458,6 +459,7 @@ async fn conversation_list(
                             output_tokens: row.get(3)?,
                             cache_read_tokens: row.get(4)?,
                             cache_creation_tokens: row.get(5)?,
+                            cache_creation_1h_tokens: row.get(6)?,
                         })
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
@@ -479,6 +481,7 @@ async fn conversation_list(
             pm.output_tokens,
             pm.cache_read_tokens,
             pm.cache_creation_tokens,
+            pm.cache_creation_1h_tokens,
         ) {
             let entry = cost_by_conv.entry(pm.conversation_id.clone()).or_insert((0.0, 0.0));
             entry.0 += cr.cost;
@@ -571,7 +574,7 @@ async fn conversation_list(
             let child_pm = if !child_ids.is_empty() {
                 let cph: String = child_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
                 let pm_sql = format!(
-                    "SELECT conversation_id, model, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_creation_tokens)
+                    "SELECT conversation_id, model, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_creation_tokens), SUM(cache_creation_1h_tokens)
                      FROM token_usage WHERE conversation_id IN ({}) GROUP BY conversation_id, model",
                     cph
                 );
@@ -587,6 +590,7 @@ async fn conversation_list(
                             output_tokens: row.get(3)?,
                             cache_read_tokens: row.get(4)?,
                             cache_creation_tokens: row.get(5)?,
+                            cache_creation_1h_tokens: row.get(6)?,
                         })
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
@@ -610,6 +614,7 @@ async fn conversation_list(
             pm.output_tokens,
             pm.cache_read_tokens,
             pm.cache_creation_tokens,
+            pm.cache_creation_1h_tokens,
         ) {
             let entry = cost_by_conv.entry(pm.conversation_id.clone()).or_insert((0.0, 0.0));
             entry.0 += cr.cost;
@@ -1021,7 +1026,7 @@ async fn conversation_detail(
 
             // 4. Token summary grouped by model
             let mut ts_stmt = conn.prepare(
-                "SELECT model, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(cache_read_tokens) as cache_read_tokens, SUM(cache_creation_tokens) as cache_creation_tokens FROM token_usage WHERE conversation_id = ? GROUP BY model"
+                "SELECT model, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(cache_read_tokens) as cache_read_tokens, SUM(cache_creation_tokens) as cache_creation_tokens, SUM(cache_creation_1h_tokens) FROM token_usage WHERE conversation_id = ? GROUP BY model"
             )?;
 
             struct TokenModelRow {
@@ -1030,6 +1035,7 @@ async fn conversation_detail(
                 output_tokens: i64,
                 cache_read_tokens: i64,
                 cache_creation_tokens: i64,
+                cache_creation_1h_tokens: i64,
             }
 
             let token_rows: Vec<TokenModelRow> = ts_stmt
@@ -1040,6 +1046,7 @@ async fn conversation_detail(
                         output_tokens: row.get(2)?,
                         cache_read_tokens: row.get(3)?,
                         cache_creation_tokens: row.get(4)?,
+                        cache_creation_1h_tokens: row.get(5)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1064,6 +1071,7 @@ async fn conversation_detail(
                     tr.output_tokens,
                     tr.cache_read_tokens,
                     tr.cache_creation_tokens,
+                    tr.cache_creation_1h_tokens,
                 ) {
                     has_cost = true;
                     total_cost += cr.cost;
@@ -1073,7 +1081,7 @@ async fn conversation_detail(
 
             // 5. Per-message token usage
             let mut pm_stmt = conn.prepare(
-                "SELECT message_id, model, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_creation_tokens) FROM token_usage WHERE conversation_id = ? AND message_id IS NOT NULL GROUP BY message_id"
+                "SELECT message_id, model, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_creation_tokens), SUM(cache_creation_1h_tokens) FROM token_usage WHERE conversation_id = ? AND message_id IS NOT NULL GROUP BY message_id"
             )?;
 
             let mut token_usage_by_message: HashMap<String, MessageTokenUsage> = HashMap::new();
@@ -1085,12 +1093,13 @@ async fn conversation_detail(
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
                 ))
             })?;
 
             for row_result in per_msg_rows {
-                let (msg_id, model, inp, out, cr, cc) = row_result?;
-                let cost_result = pricing::calculate_cost(&model, inp, out, cr, cc);
+                let (msg_id, model, inp, out, cr, cc, cc1h) = row_result?;
+                let cost_result = pricing::calculate_cost(&model, inp, out, cr, cc, cc1h);
                 token_usage_by_message.insert(
                     msg_id,
                     MessageTokenUsage {

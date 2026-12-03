@@ -26,8 +26,9 @@
       <div v-if="answers[q.question] && !matchesOption(q)" class="text-success">
         Answer: {{ answers[q.question] }}
       </div>
-      <div v-else-if="!answers[q.question] && output" class="text-base-content/50 whitespace-pre-wrap">{{ output }}</div>
     </div>
+    <!-- Declined, errored, or unrecognised results: show the raw output once -->
+    <div v-if="output && questions.some((q) => !answers[q.question])" class="text-base-content/50 whitespace-pre-wrap break-words">{{ output }}</div>
   </div>
 </template>
 

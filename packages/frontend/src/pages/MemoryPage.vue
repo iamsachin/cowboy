@@ -34,7 +34,7 @@
         <div class="card-body p-4 gap-3">
           <div class="text-xs text-base-content/50 font-mono break-all">{{ currentProject?.path }}/{{ current.name }}</div>
           <div v-if="parsed.meta.length" class="flex flex-wrap gap-2">
-            <span v-for="[k, v] in parsed.meta" :key="k" class="badge badge-ghost badge-sm gap-1">
+            <span v-for="([k, v], i) in parsed.meta" :key="i" class="badge badge-ghost badge-sm gap-1">
               <span class="text-base-content/50">{{ k }}</span>{{ v }}
             </span>
           </div>

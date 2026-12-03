@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseFrontmatter, linkWikilinks, resolveMemoryLink, projectLabel } from '../../src/utils/memory';
+import { renderMarkdown } from '../../src/utils/render-markdown';
 
 const files = [
   { name: 'MEMORY.md', content: '- [Ask](feedback_ask.md)' },
@@ -26,6 +27,18 @@ describe('memory utils', () => {
     expect(resolveMemoryLink('MEMORY', files)?.name).toBe('MEMORY.md');
     expect(resolveMemoryLink('ask-interactively', files)?.name).toBe('feedback_ask.md');
     expect(resolveMemoryLink('nope', files)).toBeUndefined();
+  });
+
+  it('opens wikilinks with special characters after markdown rendering', () => {
+    for (const name of ['Foo (draft)', '100% done', 'café']) {
+      const el = document.createElement('div');
+      el.innerHTML = renderMarkdown(linkWikilinks(`[[${name}]]`), true);
+      expect(el.textContent?.trim()).toBe(name);
+      const href = el.querySelector('a')!.getAttribute('href')!;
+      expect(resolveMemoryLink(href, [{ name: `${name}.md`, content: '' }])?.name).toBe(`${name}.md`);
+    }
+    expect(resolveMemoryLink('50%', files)).toBeUndefined();
+    expect(resolveMemoryLink('%ff', files)).toBeUndefined();
   });
 
   it('strips the home prefix from project dirs', () => {

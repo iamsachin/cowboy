@@ -23,12 +23,23 @@ export function parseFrontmatter(content: string): { meta: [string, string][]; b
 
 /** Turns `[[name]]` into a markdown link so it renders as a clickable anchor. */
 export function linkWikilinks(body: string): string {
-  return body.replace(/\[\[([^\]\n]+)\]\]/g, (_, name) => `[${name}](${encodeURI(name)})`);
+  return body.replace(/\[\[([^\]\n]+)\]\]/g, (_, name) => `[${name}](${encodeURI(name).replace(/\(/g, '%28').replace(/\)/g, '%29')})`);
+}
+
+/** Like decodeURIComponent, but leaves stray `%` alone instead of throwing. */
+function decodeHref(href: string): string {
+  return href.replace(/(?:%[0-9a-f]{2})+/gi, (esc) => {
+    try {
+      return decodeURIComponent(esc);
+    } catch {
+      return esc;
+    }
+  });
 }
 
 /** Resolves an href (`file.md`, `name`, or a frontmatter `name:`) to a file in the same project. */
 export function resolveMemoryLink(href: string, files: MemoryFile[]): MemoryFile | undefined {
-  const target = decodeURI(href).replace(/^\.\//, '');
+  const target = decodeHref(href).replace(/^\.\//, '');
   const stem = target.replace(/\.md$/, '');
   return (
     files.find((f) => f.name === target || f.name === `${stem}.md`) ??

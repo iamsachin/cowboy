@@ -1,5 +1,19 @@
 # Changelog
 
+## v3.7.0
+
+Cowboy re-reads the logs still on your Mac once after this update.
+
+- Fix costs: models newer than Claude 4.6 were counted as $0, 1-hour cache writes were priced too low, and messages copied into resumed sessions were counted twice. Expect your totals to change
+- Fix missing content: text and tool calls were dropped from messages that Claude Code logs in several parts
+- Warn on Overview when usage has no known price
+- Add "Check for updates" to Settings and the Cowboy menu
+- Add a usage card with the current 5-hour window, its pace, and an optional monthly budget
+- Show the session titles set by you or Claude Code
+- Fix the log folder and on/off switch in Settings being ignored
+- Explain the problem and quit when port 8123 is already in use
+- Remove the port setting, which broke the app when changed, and Remote Sync, which never worked
+
 ## v3.6.0
 
 - Add Memory page: browse each project's Claude Code memory notes, with rendered Markdown and clickable links between notes

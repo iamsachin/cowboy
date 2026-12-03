@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.6.0
+
+- Add Memory page: browse each project's Claude Code memory notes, with rendered Markdown and clickable links between notes
+- Add AskUserQuestion viewer showing each question, its options, and the chosen answer
+- Add WebFetch viewer showing the URL, prompt, and rendered result
+- Add Grep and Glob viewer showing the pattern, search settings, and matches
+
 ## v3.5.4
 
 - Fix UTF-8 boundary panic in conversation search — searches matching text near box-drawing characters (or other multi-byte codepoints) no longer crash the backend, which was cascading into empty search results and `Overview fetch failed: 500`

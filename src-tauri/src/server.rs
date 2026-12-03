@@ -24,7 +24,13 @@ pub struct AppStateInner {
 
 pub type AppState = Arc<AppStateInner>;
 
-pub async fn start(db: Connection) {
+/// Fixed: the frontend and the CSP in tauri.conf.json use the same address.
+pub const PORT: u16 = 8123;
+
+/// Runs until the server stops. Fails straight away if the port is taken.
+pub async fn start(db: Connection) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await?;
+
     let (tx, _rx) = broadcast::channel::<String>(256);
 
     let shared_state: AppState = Arc::new(AppStateInner {
@@ -55,26 +61,7 @@ pub async fn start(db: Connection) {
         .layer(cors)
         .with_state(shared_state.clone());
 
-    // Read port from settings table (default 8123)
-    let port: i64 = shared_state
-        .db
-        .call(|conn| {
-            let port = conn
-                .query_row("SELECT server_port FROM settings WHERE id = 1", [], |r| {
-                    r.get::<_, i64>(0)
-                })
-                .unwrap_or(8123);
-            Ok::<i64, tokio_rusqlite::Error>(port)
-        })
-        .await
-        .unwrap_or(8123);
-
-    let bind_addr = format!("127.0.0.1:{}", port);
-    let listener = tokio::net::TcpListener::bind(&bind_addr)
-        .await
-        .unwrap_or_else(|_| panic!("failed to bind to {}", bind_addr));
-
-    println!("Cowboy Rust server listening on http://{}", bind_addr);
+    println!("Cowboy Rust server listening on http://127.0.0.1:{PORT}");
 
     // Initialize file watcher with settings from DB
     {
@@ -133,9 +120,7 @@ pub async fn start(db: Connection) {
     // Periodic timer to mark stale active conversations as completed (every 60s)
     ingestion::spawn_stale_conversation_timer(shared_state);
 
-    axum::serve(listener, app)
-        .await
-        .expect("axum server error");
+    axum::serve(listener, app).await
 }
 
 async fn health(State(state): State<AppState>) -> Json<Value> {

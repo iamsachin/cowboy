@@ -89,6 +89,8 @@
         />
       </div>
 
+      <UsageWindowCard />
+
       <!-- Charts Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <TokenChart :data="timeseries" :loading="loading" />
@@ -112,6 +114,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Coins, DollarSign, MessageSquare, CalendarDays, TriangleAlert } from 'lucide-vue-next';
+import UsageWindowCard from '../components/UsageWindowCard.vue';
 import KpiCard from '../components/KpiCard.vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
 import TokenChart from '../components/TokenChart.vue';

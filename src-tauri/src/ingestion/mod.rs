@@ -157,7 +157,24 @@ pub async fn run_ingestion(
     let mut total_events: usize = 0;
 
     // ── Claude Code ingestion ───────────────────────────────────────────
-    let files = discover_jsonl_files(None).await;
+    let (path, enabled) = state
+        .db
+        .call(|conn| {
+            Ok::<_, tokio_rusqlite::Error>(
+                conn.query_row(
+                    "SELECT claude_code_path, claude_code_enabled FROM settings WHERE id = 1",
+                    [],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+                )
+                .unwrap_or_else(|_| (String::new(), true)),
+            )
+        })
+        .await?;
+    let files = if enabled {
+        discover_jsonl_files(Some(path.as_str()).filter(|p| !p.is_empty())).await
+    } else {
+        vec![]
+    };
     stats.files_scanned = files.len();
 
     {
@@ -1178,6 +1195,28 @@ mod tests {
         assert_eq!(count(&state, "SELECT count(*) FROM tool_calls WHERE output = 'file text' AND status = 'success'").await, 1);
         assert_eq!(count(&state, "SELECT count(*) FROM conversations WHERE title = 'Read the file'").await, 1);
         assert_eq!(count(&state, "SELECT cache_creation_1h_tokens FROM token_usage").await, 80);
+    }
+
+    #[tokio::test]
+    async fn reads_the_folder_from_settings_unless_disabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logs = tmp.path().join("logs/-Users-me-proj");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("s1.jsonl"), session_lines("s1").join("\n")).unwrap();
+        let state = test_state(tmp.path().join("t.db")).await;
+        let root = tmp.path().join("logs").to_string_lossy().into_owned();
+        state
+            .db
+            .call(move |c| c.execute("INSERT INTO settings (id, claude_code_path, claude_code_enabled) VALUES (1, ?1, 0)", [root]))
+            .await
+            .unwrap();
+
+        run_ingestion(&state, state.ingestion_status.clone()).await.unwrap();
+        assert_eq!(count(&state, "SELECT count(*) FROM conversations").await, 0);
+
+        state.db.call(|c| c.execute("UPDATE settings SET claude_code_enabled = 1", [])).await.unwrap();
+        run_ingestion(&state, state.ingestion_status.clone()).await.unwrap();
+        assert_eq!(count(&state, "SELECT count(*) FROM conversations").await, 1);
     }
 
     #[tokio::test]

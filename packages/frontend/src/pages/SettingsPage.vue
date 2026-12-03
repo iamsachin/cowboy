@@ -59,53 +59,6 @@
         </div>
       </div>
 
-      <!-- Server Configuration Section -->
-      <div class="card bg-base-200">
-        <div class="card-body">
-          <h2 class="card-title">
-            <Settings class="w-5 h-5" />
-            Server Configuration
-          </h2>
-          <div class="divider mt-0"></div>
-
-          <div class="form-control">
-            <label class="label">
-              <span class="label-text">Server Port</span>
-            </label>
-            <input
-              type="number"
-              class="input input-bordered w-full max-w-xs"
-              v-model.number="form.serverPort"
-              min="1024"
-              max="65535"
-              placeholder="8123"
-            />
-            <label class="label">
-              <span class="label-text-alt opacity-60">Port for the internal API server (default: 8123)</span>
-            </label>
-          </div>
-
-          <!-- Port save toast -->
-          <div
-            v-if="portToast"
-            class="alert alert-success text-sm py-2 mt-2"
-          >
-            {{ portToast }}
-          </div>
-
-          <div class="card-actions justify-end mt-4">
-            <button
-              class="btn btn-primary"
-              :disabled="saving"
-              @click="handleSavePort"
-            >
-              <Loader2 v-if="saving" class="w-4 h-4 animate-spin" />
-              Save Port
-            </button>
-          </div>
-        </div>
-      </div>
-
       <!-- Data Management Section -->
       <div class="card bg-base-200">
         <div class="card-body">
@@ -144,6 +97,9 @@
           <!-- Danger Zone -->
           <div class="border border-error rounded-lg p-4 mt-4 space-y-3">
             <h3 class="text-sm font-semibold text-error">Danger Zone</h3>
+            <p class="text-xs text-base-content/60">
+              Claude Code deletes its own logs after a while. Clearing also removes conversations whose logs are gone, and they can't be read again.
+            </p>
 
             <div class="flex flex-wrap gap-2">
               <!-- Clear All Data with countdown -->
@@ -271,140 +227,34 @@
         </form>
       </dialog>
 
-      <!-- Remote Sync Section -->
+      <!-- About Section -->
       <div class="card bg-base-200">
         <div class="card-body">
           <h2 class="card-title">
-            <Wifi class="w-5 h-5" />
-            Remote Sync
+            <Info class="w-5 h-5" />
+            About
           </h2>
           <div class="divider mt-0"></div>
 
-          <!-- Master toggle -->
-          <div class="flex items-center gap-3">
-            <input
-              type="checkbox"
-              class="toggle toggle-primary"
-              v-model="form.syncEnabled"
-            />
-            <span class="font-medium">Enable Remote Sync</span>
+          <div class="flex items-center justify-between gap-4 text-sm">
+            <span>Cowboy {{ currentVersion ?? '…' }}</span>
+            <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates">
+              <Loader2 v-if="checking" class="w-4 h-4 animate-spin" />
+              <RefreshCw v-else class="w-4 h-4" />
+              Check for updates
+            </button>
           </div>
 
-          <!-- URL + Test Connection -->
-          <div class="form-control mt-4">
-            <label class="label">
-              <span class="label-text">Sync Endpoint URL</span>
-            </label>
-            <div class="flex gap-2">
-              <input
-                type="text"
-                class="input input-bordered flex-1"
-                placeholder="https://your-server.com/api/sync"
-                v-model="form.syncUrl"
-                :disabled="!form.syncEnabled"
-              />
-              <button
-                class="btn btn-sm btn-outline self-center"
-                :disabled="!form.syncEnabled || !form.syncUrl"
-                @click="handleTestConnection"
-              >
-                Test Connection
+          <div v-if="updateVersion" role="status" class="bg-base-300 rounded-lg p-4 space-y-3 text-sm">
+            <p class="font-medium">Cowboy {{ updateVersion }} is available.</p>
+            <p>If you installed with Homebrew, run this in a terminal, then reopen Cowboy:</p>
+            <div class="flex items-center gap-2">
+              <code class="bg-base-100 rounded px-2 py-1 select-all break-all">{{ BREW_COMMAND }}</code>
+              <button class="btn btn-ghost btn-xs btn-square" aria-label="Copy command" @click="copyBrewCommand">
+                <Copy class="w-3.5 h-3.5" />
               </button>
             </div>
-            <label class="label" v-if="testResult">
-              <span
-                class="label-text-alt flex items-center gap-1"
-                :class="testResult.success ? 'text-success' : 'text-error'"
-              >
-                <Check v-if="testResult.success" class="w-3 h-3" />
-                <X v-else class="w-3 h-3" />
-                {{ testResult.success ? `Connection successful (${testResult.status})` : `Connection failed: ${testResult.error || 'Unknown error'}` }}
-              </span>
-            </label>
-          </div>
-
-          <!-- Frequency -->
-          <div class="form-control mt-4">
-            <label class="label">
-              <span class="label-text">Sync Frequency</span>
-            </label>
-            <select
-              class="select select-bordered"
-              v-model.number="form.syncFrequency"
-              :disabled="!form.syncEnabled"
-            >
-              <option :value="300">Every 5 minutes</option>
-              <option :value="900">Every 15 minutes</option>
-              <option :value="3600">Every hour</option>
-            </select>
-          </div>
-
-          <!-- Data categories -->
-          <div class="form-control mt-4">
-            <label class="label">
-              <span class="label-text">Data Categories</span>
-            </label>
-            <div class="flex flex-wrap gap-4">
-              <label
-                v-for="cat in allCategories"
-                :key="cat.value"
-                class="flex items-center gap-2 cursor-pointer"
-                :class="{ 'opacity-40': !form.syncEnabled }"
-              >
-                <input
-                  type="checkbox"
-                  class="checkbox checkbox-primary checkbox-sm"
-                  :value="cat.value"
-                  v-model="form.syncCategories"
-                  :disabled="!form.syncEnabled"
-                />
-                <span class="label-text">{{ cat.label }}</span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Sync Now -->
-          <div class="mt-4">
-            <button
-              class="btn btn-sm btn-ghost"
-              :disabled="!form.syncEnabled || !form.syncUrl"
-              @click="handleSyncNow"
-            >
-              <RefreshCw class="w-4 h-4" />
-              Sync Now
-            </button>
-            <span
-              v-if="syncNowResult"
-              class="text-sm ml-2 opacity-60"
-            >
-              {{ syncNowResult.message }}
-            </span>
-          </div>
-
-          <!-- Sync status -->
-          <div
-            v-if="settings.lastSyncAt"
-            class="text-sm opacity-60 mt-4 space-y-1"
-          >
-            <div class="flex items-center gap-1">
-              <span>Last sync: {{ formatRelativeTime(settings.lastSyncAt) }}</span>
-              <Check v-if="settings.lastSyncSuccess" class="w-3 h-3 text-success" />
-            </div>
-            <div v-if="settings.lastSyncError" class="text-error">
-              Error: {{ settings.lastSyncError }}
-            </div>
-            <div>Next sync: ~{{ frequencyLabel(settings.syncFrequency) }}</div>
-          </div>
-
-          <div class="card-actions justify-end mt-4">
-            <button
-              class="btn btn-primary"
-              :disabled="saving"
-              @click="handleSaveSync"
-            >
-              <Loader2 v-if="saving" class="w-4 h-4 animate-spin" />
-              Save Sync Settings
-            </button>
+            <button class="btn btn-sm btn-primary" @click="openReleasePage">Open download page</button>
           </div>
         </div>
       </div>
@@ -416,17 +266,16 @@
 import { ref, watch, onBeforeUnmount } from 'vue';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
+import { useUpdateCheck, BREW_COMMAND } from '../composables/useUpdateCheck';
 import {
   Bot,
-  Wifi,
   RefreshCw,
-  Check,
-  X,
   Loader2,
   Database,
   Trash2,
   RotateCcw,
-  Settings,
+  Copy,
+  Info,
 } from 'lucide-vue-next';
 
 const {
@@ -434,23 +283,27 @@ const {
   loading,
   saving,
   pathValidation,
-  testResult,
-  syncNowResult,
   dbStats,
   clearing,
   ingestionStatus,
   saveAgentSettings,
-  saveSyncSettings,
-  savePortSettings,
   validatePath,
-  testConnection,
-  triggerSyncNow,
   clearDatabase,
   refreshDatabase,
   stopPollingIngestionStatus,
 } = useSettings();
 
 const { success: toastSuccess, error: toastError } = useToast();
+const { currentVersion, updateVersion, checking, checkForUpdates, openReleasePage } = useUpdateCheck();
+
+async function copyBrewCommand() {
+  try {
+    await navigator.clipboard.writeText(BREW_COMMAND);
+    toastSuccess('Copied');
+  } catch {
+    toastError('Could not copy. Select the command instead.');
+  }
+}
 
 // Countdown confirmation state
 const countdownAction = ref<string | null>(null);
@@ -556,22 +409,7 @@ async function handleClearAgent(agent: string) {
 const form = ref({
   claudeCodePath: '',
   claudeCodeEnabled: true,
-  syncEnabled: false,
-  syncUrl: '',
-  syncFrequency: 300,
-  syncCategories: [] as string[],
-  serverPort: 8123,
 });
-
-// Port toast state
-const portToast = ref<string | null>(null);
-
-const allCategories = [
-  { value: 'conversations', label: 'Conversations' },
-  { value: 'messages', label: 'Messages' },
-  { value: 'toolCalls', label: 'Tool Calls' },
-  { value: 'tokenUsage', label: 'Token Usage' },
-];
 
 // Populate form when settings are loaded
 watch(settings, (val) => {
@@ -579,11 +417,6 @@ watch(settings, (val) => {
     form.value = {
       claudeCodePath: val.claudeCodePath,
       claudeCodeEnabled: val.claudeCodeEnabled,
-      syncEnabled: val.syncEnabled,
-      syncUrl: val.syncUrl,
-      syncFrequency: val.syncFrequency,
-      syncCategories: [...val.syncCategories],
-      serverPort: val.serverPort ?? 8123,
     };
   }
 });
@@ -610,55 +443,5 @@ async function handleSaveAgent() {
   } else {
     toastError('Failed to save agent settings');
   }
-}
-
-async function handleSavePort() {
-  const ok = await savePortSettings({
-    serverPort: form.value.serverPort,
-  });
-  if (ok) {
-    portToast.value = 'Port changed. Restart app to apply.';
-    setTimeout(() => { portToast.value = null; }, 3000);
-  } else {
-    toastError('Failed to save port settings');
-  }
-}
-
-async function handleSaveSync() {
-  const ok = await saveSyncSettings({
-    syncEnabled: form.value.syncEnabled,
-    syncUrl: form.value.syncUrl,
-    syncFrequency: form.value.syncFrequency,
-    syncCategories: form.value.syncCategories,
-  });
-  if (ok) {
-    toastSuccess('Sync settings saved');
-  } else {
-    toastError('Failed to save sync settings');
-  }
-}
-
-function handleTestConnection() {
-  testConnection(form.value.syncUrl);
-}
-
-function handleSyncNow() {
-  triggerSyncNow();
-}
-
-function formatRelativeTime(isoString: string): string {
-  const now = Date.now();
-  const then = new Date(isoString).getTime();
-  const diffSec = Math.floor((now - then) / 1000);
-  if (diffSec < 60) return 'just now';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  return `${Math.floor(diffSec / 86400)}d ago`;
-}
-
-function frequencyLabel(seconds: number): string {
-  if (seconds <= 300) return 'every 5 minutes';
-  if (seconds <= 900) return 'every 15 minutes';
-  return 'every hour';
 }
 </script>

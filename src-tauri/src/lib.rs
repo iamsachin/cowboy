@@ -1,9 +1,10 @@
 use tauri::{
     image::Image,
-    menu::{MenuBuilder, SubmenuBuilder},
+    menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     tray::{TrayIconBuilder, TrayIconEvent},
-    Manager, PhysicalPosition, WindowEvent,
+    Emitter, Manager, PhysicalPosition, WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,6 +18,16 @@ fn quit_app(app: tauri::AppHandle) {
 #[tauri::command]
 fn set_tray_pinned(pinned: bool) {
     TRAY_PANEL_PINNED.store(pinned, Ordering::Relaxed);
+}
+
+/// Opens the download page in the default browser. The address is fixed so the webview can't pass its own.
+#[tauri::command]
+fn open_release_page() -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg("https://github.com/iamsachin/cowboy/releases/latest")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 mod analytics;
@@ -47,8 +58,11 @@ pub fn run() {
                 .expect("failed to initialize database");
 
             // -- Native menu bar --
+            let check_updates =
+                MenuItemBuilder::with_id("check-for-updates", "Check for Updates…").build(app)?;
             let app_menu = SubmenuBuilder::new(app, "Cowboy")
                 .about(None::<tauri::menu::AboutMetadata>)
+                .item(&check_updates)
                 .separator()
                 .quit()
                 .build()?;
@@ -65,6 +79,15 @@ pub fn run() {
                 .items(&[&app_menu, &edit_menu])
                 .build()?;
             app.set_menu(menu)?;
+            app.on_menu_event(|app, event| {
+                if event.id() == "check-for-updates" {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                    let _ = app.emit_to("main", "check-for-updates", ());
+                }
+            });
 
             // -- System tray (no native menu — panel acts as the dropdown) --
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
@@ -102,12 +125,32 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Spawn the axum HTTP server on configurable port (default :8123) with database connection
-            tauri::async_runtime::spawn(server::start(db));
+            // Spawn the axum HTTP server; without it the window has no data, so explain and quit
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = server::start(db).await {
+                    eprintln!("Server error: {e}");
+                    let message = if e.kind() == std::io::ErrorKind::AddrInUse {
+                        format!(
+                            "Port {} is already in use. Another copy of Cowboy may be running. Quit it, or the app using that port, then open Cowboy again.",
+                            server::PORT
+                        )
+                    } else {
+                        format!("Cowboy's background service stopped: {e}")
+                    };
+                    let app = handle.clone();
+                    handle
+                        .dialog()
+                        .message(message)
+                        .title("Cowboy can't start")
+                        .kind(MessageDialogKind::Error)
+                        .show(move |_| app.exit(1));
+                }
+            });
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![quit_app, set_tray_pinned])
+        .invoke_handler(tauri::generate_handler![quit_app, set_tray_pinned, open_release_page])
         // Window events: close-to-tray + tray panel auto-hide on blur
         .on_window_event(|window, event| {
             match event {

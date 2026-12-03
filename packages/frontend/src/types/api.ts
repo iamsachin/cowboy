@@ -37,6 +37,12 @@ export interface OverviewStats {
   };
 }
 
+export interface UsageWindowResponse {
+  current: { start: string; end: string; tokens: number; cost: number } | null;
+  peakCost: number;
+  monthCost: number;
+}
+
 export interface TimeSeriesPoint {
   period: string;
   inputTokens: number;

@@ -44,8 +44,16 @@ pub fn normalize_conversation(
     let conversation_id = generate_id(&["claude-code", &session_id]);
     let project = Some(derive_project_name(project_dir));
 
-    // Title: first non-empty user message content, truncated to 100 chars
-    let title = derive_title(parse_result);
+    // Title: the user's own, then Claude Code's, then a guess from the messages
+    let log_title = parse_result
+        .custom_title
+        .as_deref()
+        .or(parse_result.ai_title.as_deref())
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| truncate(t, 100));
+    let title_from_log = log_title.is_some();
+    let title = log_title.or_else(|| derive_title(parse_result));
 
     // Timestamps: earliest and latest across all messages
     let mut sorted_timestamps = parse_result.timestamps.clone();
@@ -64,6 +72,7 @@ pub fn normalize_conversation(
         agent: "claude-code".to_string(),
         project,
         title,
+        title_from_log,
         created_at: created_at.clone(),
         updated_at,
         model: None, // Will be set after token usage
@@ -152,6 +161,11 @@ pub fn normalize_conversation(
                 output_tokens: usage.output_tokens,
                 cache_read_tokens: usage.cache_read_input_tokens.unwrap_or(0),
                 cache_creation_tokens: usage.cache_creation_input_tokens.unwrap_or(0),
+                cache_creation_1h_tokens: usage
+                    .cache_creation
+                    .as_ref()
+                    .and_then(|c| c.ephemeral_1h_input_tokens)
+                    .unwrap_or(0),
                 created_at: assistant.timestamp.clone(),
             });
         }
@@ -185,12 +199,20 @@ pub fn normalize_conversation(
         .or_else(|| derive_most_common_model_from_token_usage(&token_usage));
     conversation.model = model;
 
+    let superseded_message_ids = parse_result
+        .assistant_messages
+        .iter()
+        .flat_map(|a| &a.later_uuids)
+        .map(|uuid| generate_id(&[&conversation_id, uuid]))
+        .collect();
+
     Some(NormalizedData {
         conversation,
         messages,
         tool_calls,
         token_usage,
         compaction_events,
+        superseded_message_ids,
     })
 }
 
@@ -487,6 +509,8 @@ mod tests {
             compaction_events: vec![],
             skipped_lines: 0,
             timestamps: vec![],
+            ai_title: None,
+            custom_title: None,
         };
         assert!(normalize_conversation(&parse_result, "test", None).is_none());
     }

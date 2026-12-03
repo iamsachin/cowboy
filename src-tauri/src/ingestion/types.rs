@@ -32,6 +32,14 @@ pub struct TokenUsageRaw {
     pub cache_read_input_tokens: Option<i64>,
     #[serde(default)]
     pub cache_creation_input_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_creation: Option<CacheCreationRaw>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheCreationRaw {
+    #[serde(default)]
+    pub ephemeral_1h_input_tokens: Option<i64>,
 }
 
 // ── Parser output types ─────────────────────────────────────────────────
@@ -54,6 +62,8 @@ pub struct UserMessageData {
 #[derive(Debug, Clone)]
 pub struct AssistantMessageData {
     pub first_uuid: String,
+    /// uuids of the message's other log lines
+    pub later_uuids: Vec<String>,
     pub message_id: String,
     pub timestamp: String,
     pub model: String,
@@ -85,6 +95,10 @@ pub struct ParseResult {
     pub compaction_events: Vec<CompactionEventData>,
     pub skipped_lines: usize,
     pub timestamps: Vec<String>,
+    /// Title Claude Code generated for the session
+    pub ai_title: Option<String>,
+    /// Title the user set
+    pub custom_title: Option<String>,
 }
 
 // ── Normalizer output types ─────────────────────────────────────────────
@@ -95,6 +109,8 @@ pub struct ConversationRecord {
     pub agent: String,
     pub project: Option<String>,
     pub title: Option<String>,
+    /// The title came from Claude Code or the user, not from our guess
+    pub title_from_log: bool,
     pub created_at: String,
     pub updated_at: String,
     pub model: Option<String>,
@@ -134,6 +150,7 @@ pub struct TokenUsageRecord {
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_creation_1h_tokens: i64,
     pub created_at: String,
 }
 
@@ -155,6 +172,8 @@ pub struct NormalizedData {
     pub tool_calls: Vec<ToolCallRecord>,
     pub token_usage: Vec<TokenUsageRecord>,
     pub compaction_events: Vec<CompactionEventRecord>,
+    /// Ids older versions gave to parts of a message that are now merged into one row
+    pub superseded_message_ids: Vec<String>,
 }
 
 // ── File discovery types ────────────────────────────────────────────────

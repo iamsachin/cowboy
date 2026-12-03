@@ -26,6 +26,7 @@ export interface OverviewStats {
   totalCacheCreation: number;
   estimatedCost: number;
   totalSavings: number;
+  unpricedModels: string[];
   conversationCount: number;
   activeDays: number;
   trends: {

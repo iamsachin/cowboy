@@ -246,6 +246,7 @@ mod tests {
                 agent: "claude-code".to_string(),
                 project: Some("test".to_string()),
                 title: Some("Test".to_string()),
+                title_from_log: false,
                 created_at: "2024-01-01T00:00:00Z".to_string(),
                 updated_at: "2024-01-01T00:00:00Z".to_string(),
                 model: None,
@@ -254,6 +255,7 @@ mod tests {
             tool_calls: vec![],
             token_usage: vec![],
             compaction_events: vec![],
+            superseded_message_ids: vec![],
         };
         let snap = ConversationSnapshot {
             exists: false,

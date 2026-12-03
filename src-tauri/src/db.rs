@@ -111,7 +111,39 @@ pub async fn init_database(
     })
     .await?;
 
+    conn.call(migrate_usage).await?;
+
     Ok(conn)
+}
+
+/// v3.6.1: record 1-hour cache writes, stop counting copied messages twice, and re-read every
+/// log still on disk, because messages spanning several lines had lost all but their last part.
+/// Conversations whose logs are gone keep their rows as they are.
+fn migrate_usage(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= 1 {
+        return Ok(());
+    }
+    let has_column = conn
+        .prepare("SELECT cache_creation_1h_tokens FROM token_usage LIMIT 0")
+        .is_ok();
+    let tx = conn.transaction()?;
+    if !has_column {
+        tx.execute_batch(
+            "ALTER TABLE token_usage ADD COLUMN cache_creation_1h_tokens INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    tx.execute_batch(
+        "DELETE FROM token_usage WHERE rowid NOT IN (
+             SELECT MIN(rowid) FROM token_usage
+             GROUP BY created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+         );
+         CREATE UNIQUE INDEX idx_token_usage_unique ON token_usage
+             (created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens);
+         DELETE FROM ingested_files;
+         PRAGMA user_version = 1;",
+    )?;
+    tx.commit()
 }
 
 #[cfg(test)]
@@ -242,5 +274,38 @@ mod tests {
             .await
             .unwrap();
         assert!(ok, "subagent_fts must still exist after re-init");
+    }
+
+    #[tokio::test]
+    async fn usage_migration_dedupes_once_and_keeps_history() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let path: PathBuf = tmp.path().into();
+        // A v3.6.0 database: no 1h column, user_version 0, one usage row copied into a fork
+        {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch(include_str!("schema.sql")).unwrap();
+            c.execute_batch(
+                "ALTER TABLE token_usage DROP COLUMN cache_creation_1h_tokens;
+                 INSERT INTO conversations (id, agent, created_at, updated_at) VALUES ('a','claude-code','x','x'),('b','claude-code','x','x');
+                 INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at)
+                     VALUES ('1','a','m',5,'t1'),('2','b','m',5,'t1'),('3','b','m',7,'t2');
+                 INSERT INTO ingested_files VALUES ('f',1,1,'x');",
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            let conn = init_database(path.clone()).await.unwrap();
+            let got: (i64, i64, i64) = conn
+                .call(|c| {
+                    c.query_row(
+                        "SELECT (SELECT count(*) FROM token_usage), (SELECT sum(output_tokens + cache_creation_1h_tokens) FROM token_usage), (SELECT count(*) FROM conversations)",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                })
+                .await
+                .unwrap();
+            assert_eq!(got, (2, 12, 2));
+        }
     }
 }

@@ -48,7 +48,9 @@ CREATE TABLE IF NOT EXISTS token_usage (
     output_tokens INTEGER NOT NULL DEFAULT 0,
     cache_read_tokens INTEGER DEFAULT 0,
     cache_creation_tokens INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- part of cache_creation_tokens; 0 for rows stored before this column existed
+    cache_creation_1h_tokens INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS plans (

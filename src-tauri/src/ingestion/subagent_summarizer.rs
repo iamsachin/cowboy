@@ -152,6 +152,7 @@ mod tests {
             }],
             assistant_messages: vec![AssistantMessageData {
                 first_uuid: "a1".to_string(),
+                later_uuids: vec![],
                 message_id: "msg1".to_string(),
                 timestamp: "2024-01-01T10:00:01Z".to_string(),
                 model: "claude-3".to_string(),
@@ -180,10 +181,13 @@ mod tests {
                     output_tokens: 50,
                     cache_read_input_tokens: None,
                     cache_creation_input_tokens: None,
+                    cache_creation: None,
                 }),
                 stop_reason: "end_turn".to_string(),
             }],
             compaction_events: vec![],
+            ai_title: None,
+            custom_title: None,
             skipped_lines: 0,
             timestamps: vec![
                 "2024-01-01T10:00:00Z".to_string(),

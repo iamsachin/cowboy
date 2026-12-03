@@ -22,7 +22,7 @@ use tokio_rusqlite::rusqlite;
 use crate::server::AppState;
 use crate::websocket::broadcast_event;
 
-use self::claude_code_parser::{parse_jsonl_file, parse_jsonl_file_incremental};
+use self::claude_code_parser::parse_jsonl_file;
 use self::file_discovery::discover_jsonl_files;
 use self::id_generator::generate_id;
 use self::migration::run_data_quality_migration;
@@ -130,31 +130,6 @@ pub async fn run_ingestion(
         skipped_lines: 0,
         duration: 0.0,
     };
-
-    // Ensure ingested_files table exists (with last_offset for incremental parsing)
-    state
-        .db
-        .call(|conn| {
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS ingested_files (
-                    file_path TEXT PRIMARY KEY,
-                    mtime_ms INTEGER NOT NULL,
-                    size INTEGER NOT NULL,
-                    ingested_at TEXT NOT NULL
-                )",
-            )?;
-            // Add last_offset column if missing (migration for existing DBs)
-            let has_offset: bool = conn
-                .prepare("SELECT last_offset FROM ingested_files LIMIT 0")
-                .is_ok();
-            if !has_offset {
-                conn.execute_batch(
-                    "ALTER TABLE ingested_files ADD COLUMN last_offset INTEGER NOT NULL DEFAULT 0"
-                )?;
-            }
-            Ok::<_, tokio_rusqlite::Error>(())
-        })
-        .await?;
 
     // Run data quality migration (non-fatal)
     let migration_result = state
@@ -291,39 +266,26 @@ async fn process_claude_code_file(
         .unwrap_or(0);
     let file_size = file_meta.len() as i64;
 
-    // Check cache: if unchanged skip; if changed, get stored offset for incremental parse
     let file_path_clone = file.file_path.clone();
-    let cache_result = state
+    let unchanged = state
         .db
         .call(move |conn| {
-            let result = conn.query_row(
-                "SELECT mtime_ms, size, COALESCE(last_offset, 0) FROM ingested_files WHERE file_path = ?1",
-                rusqlite::params![file_path_clone],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
-            );
-            match result {
-                Ok((cached_mtime, cached_size, offset)) => {
-                    if cached_mtime == mtime_ms && cached_size == file_size {
-                        Ok::<_, tokio_rusqlite::Error>(Some((true, offset as u64))) // unchanged
-                    } else {
-                        Ok(Some((false, offset as u64))) // changed, return stored offset
-                    }
-                }
-                Err(_) => Ok::<_, tokio_rusqlite::Error>(None), // not in cache
-            }
+            Ok::<_, tokio_rusqlite::Error>(
+                conn.query_row(
+                    "SELECT 1 FROM ingested_files WHERE file_path = ?1 AND mtime_ms = ?2 AND size = ?3",
+                    rusqlite::params![file_path_clone, mtime_ms, file_size],
+                    |_| Ok(()),
+                )
+                .is_ok(),
+            )
         })
         .await?;
+    if unchanged {
+        stats.files_skipped += 1;
+        return Ok(vec![]);
+    }
 
-    let from_offset = match cache_result {
-        Some((true, _)) => {
-            stats.files_skipped += 1;
-            return Ok(vec![]);
-        }
-        Some((false, offset)) => offset, // incremental: parse from stored offset
-        None => 0, // new file: parse from beginning
-    };
-
-    let (parse_result, new_offset) = parse_jsonl_file_incremental(&file.file_path, from_offset).await?;
+    let parse_result = parse_jsonl_file(&file.file_path).await?;
     stats.skipped_lines += parse_result.skipped_lines;
 
     let normalized = normalize_conversation(
@@ -352,6 +314,7 @@ async fn process_claude_code_file(
             let tx = conn.transaction()?;
             insert_conversation_data(&tx, &norm_clone)?;
             insert_extracted_plans_sql(&tx, &norm_clone)?;
+            delete_superseded_messages(&tx, &norm_clone)?;
             tx.commit()?;
 
             let events = track_changes(conn, &conv_id, &norm_clone, &snap);
@@ -359,17 +322,17 @@ async fn process_claude_code_file(
         })
         .await?;
 
-    // Record file as ingested with byte offset for incremental parsing
+    // Record file as ingested so it is skipped until it changes
     let file_path_clone = file.file_path.clone();
     let now = chrono::Utc::now().to_rfc3339();
     state
         .db
         .call(move |conn| {
             conn.execute(
-                "INSERT INTO ingested_files (file_path, mtime_ms, size, ingested_at, last_offset) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT(file_path) DO UPDATE SET mtime_ms = ?2, size = ?3, ingested_at = ?4, last_offset = ?5",
-                rusqlite::params![file_path_clone, mtime_ms, file_size, now, new_offset as i64],
+                "INSERT INTO ingested_files (file_path, mtime_ms, size, ingested_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(file_path) DO UPDATE SET mtime_ms = ?2, size = ?3, ingested_at = ?4",
+                rusqlite::params![file_path_clone, mtime_ms, file_size, now],
             )?;
             Ok::<_, tokio_rusqlite::Error>(())
         })
@@ -752,7 +715,7 @@ fn insert_conversation_data(
         "INSERT INTO conversations (id, agent, project, title, created_at, updated_at, model, status) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
          ON CONFLICT(id) DO UPDATE SET updated_at = ?6, status = ?8, \
-         title = CASE WHEN conversations.title IS NULL THEN ?4 ELSE conversations.title END",
+         title = CASE WHEN ?9 OR conversations.title IS NULL THEN ?4 ELSE conversations.title END",
         rusqlite::params![
             conv.id,
             conv.agent,
@@ -762,13 +725,16 @@ fn insert_conversation_data(
             conv.updated_at,
             conv.model,
             status_str,
+            conv.title_from_log,
         ],
     )?;
 
     for msg in &normalized.messages {
         tx.execute(
-            "INSERT OR IGNORE INTO messages (id, conversation_id, role, content, thinking, created_at, model) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO messages (id, conversation_id, role, content, thinking, created_at, model) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT(id) DO UPDATE SET content = excluded.content, thinking = excluded.thinking \
+             WHERE content IS NOT excluded.content OR thinking IS NOT excluded.thinking",
             rusqlite::params![
                 msg.id,
                 msg.conversation_id,
@@ -787,9 +753,13 @@ fn insert_conversation_data(
             "INSERT INTO tool_calls (id, message_id, conversation_id, name, input, output, status, duration, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT(id) DO UPDATE SET \
+               message_id = excluded.message_id, \
                output = COALESCE(excluded.output, tool_calls.output), \
                status = COALESCE(excluded.status, tool_calls.status), \
-               duration = COALESCE(excluded.duration, tool_calls.duration)",
+               duration = COALESCE(excluded.duration, tool_calls.duration) \
+             WHERE message_id IS NOT excluded.message_id \
+               OR (excluded.output IS NOT NULL AND output IS NOT excluded.output) \
+               OR (excluded.status IS NOT NULL AND status IS NOT excluded.status)",
             rusqlite::params![
                 tc.id,
                 tc.message_id,
@@ -806,8 +776,15 @@ fn insert_conversation_data(
 
     for tu in &normalized.token_usage {
         tx.execute(
-            "INSERT OR IGNORE INTO token_usage (id, conversation_id, message_id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            // Resumed sessions copy earlier messages into a new file. The unique index on the usage
+            // itself (see db.rs) keeps those with the conversation that logged them first.
+            "INSERT INTO token_usage (id, conversation_id, message_id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, created_at, cache_creation_1h_tokens) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             ON CONFLICT DO UPDATE SET \
+               cache_creation_1h_tokens = excluded.cache_creation_1h_tokens, \
+               message_id = CASE WHEN conversation_id = excluded.conversation_id THEN excluded.message_id ELSE message_id END \
+             WHERE cache_creation_1h_tokens IS NOT excluded.cache_creation_1h_tokens \
+               OR (conversation_id = excluded.conversation_id AND message_id IS NOT excluded.message_id)",
             rusqlite::params![
                 tu.id,
                 tu.conversation_id,
@@ -818,6 +795,7 @@ fn insert_conversation_data(
                 tu.cache_read_tokens,
                 tu.cache_creation_tokens,
                 tu.created_at,
+                tu.cache_creation_1h_tokens,
             ],
         )?;
     }
@@ -838,6 +816,19 @@ fn insert_conversation_data(
         )?;
     }
 
+    Ok(())
+}
+
+/// Remove rows older versions stored for later parts of a message. Everything that
+/// referenced them was repointed to the merged message in the same transaction.
+fn delete_superseded_messages(
+    tx: &rusqlite::Transaction,
+    normalized: &NormalizedData,
+) -> Result<(), rusqlite::Error> {
+    let mut stmt = tx.prepare("DELETE FROM messages WHERE id = ?1")?;
+    for id in &normalized.superseded_message_ids {
+        stmt.execute([id])?;
+    }
     Ok(())
 }
 
@@ -1106,5 +1097,124 @@ mod tests {
         };
         let text = build_subagent_fts_text(&input, &summary);
         assert!(text.is_empty(), "expected empty, got: {:?}", text);
+    }
+
+    async fn test_state(db_path: std::path::PathBuf) -> AppState {
+        Arc::new(crate::server::AppStateInner {
+            db: crate::db::init_database(db_path).await.unwrap(),
+            tx: tokio::sync::broadcast::channel(16).0,
+            watcher: Mutex::new(None),
+            ingestion_status: new_shared_status(),
+        })
+    }
+
+    fn empty_stats() -> IngestionStats {
+        IngestionStats {
+            files_scanned: 0,
+            files_skipped: 0,
+            conversations_found: 0,
+            messages_parsed: 0,
+            tool_calls_extracted: 0,
+            tokens_recorded: 0,
+            skipped_lines: 0,
+            duration: 0.0,
+        }
+    }
+
+    async fn ingest(state: &AppState, dir: &std::path::Path, session: &str, lines: &[String]) {
+        let path = dir.join(format!("{session}.jsonl"));
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let file = DiscoveredFile {
+            file_path: path.to_string_lossy().into_owned(),
+            project_dir: "-Users-me-proj".into(),
+            is_subagent: false,
+            session_id: session.into(),
+            parent_session_id: None,
+        };
+        process_claude_code_file(state, &file, &mut empty_stats()).await.unwrap();
+    }
+
+    async fn count(state: &AppState, sql: &'static str) -> i64 {
+        state
+            .db
+            .call(move |c| c.query_row(sql, [], |r| r.get(0)))
+            .await
+            .unwrap()
+    }
+
+    fn assistant(session: &str, uuid: &str, block: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","uuid":"{uuid}","sessionId":"{session}","timestamp":"2026-11-01T10:00:01Z","message":{{"id":"m1","model":"claude-opus-5-5","content":[{block}],"stop_reason":"tool_use","usage":{{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_creation":{{"ephemeral_1h_input_tokens":80}}}}}}}}"#
+        )
+    }
+
+    fn session_lines(session: &str) -> Vec<String> {
+        vec![
+            format!(r#"{{"type":"user","uuid":"u1","sessionId":"{session}","timestamp":"2026-11-01T10:00:00Z","message":{{"content":"please read it"}}}}"#),
+            assistant(session, "a1", r#"{"type":"text","text":"Reading."}"#),
+            assistant(session, "a2", r#"{"type":"tool_use","id":"t1","name":"Read","input":{}}"#),
+            format!(r#"{{"type":"user","uuid":"u2","sessionId":"{session}","timestamp":"2026-11-01T10:00:02Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":"file text"}}]}}}}"#),
+            format!(r#"{{"type":"ai-title","aiTitle":"Read the file","sessionId":"{session}"}}"#),
+        ]
+    }
+
+    #[tokio::test]
+    async fn growing_log_keeps_message_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path().join("t.db")).await;
+        let lines = session_lines("s1");
+
+        // Re-read after every appended line, with the next line half-written each time
+        for n in 1..=lines.len() {
+            let mut seen = lines[..n].to_vec();
+            if let Some(next) = lines.get(n) {
+                seen.push(next[..next.len() / 2].to_string());
+            }
+            ingest(&state, tmp.path(), "s1", &seen).await;
+        }
+
+        assert_eq!(count(&state, "SELECT count(*) FROM messages WHERE role = 'assistant'").await, 1);
+        assert_eq!(count(&state, "SELECT count(*) FROM messages WHERE content = 'Reading.'").await, 1);
+        assert_eq!(count(&state, "SELECT count(*) FROM tool_calls WHERE output = 'file text' AND status = 'success'").await, 1);
+        assert_eq!(count(&state, "SELECT count(*) FROM conversations WHERE title = 'Read the file'").await, 1);
+        assert_eq!(count(&state, "SELECT cache_creation_1h_tokens FROM token_usage").await, 80);
+    }
+
+    #[tokio::test]
+    async fn forked_session_does_not_double_count_usage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path().join("t.db")).await;
+        ingest(&state, tmp.path(), "s1", &session_lines("s1")).await;
+        ingest(&state, tmp.path(), "s2", &session_lines("s2")).await;
+
+        assert_eq!(count(&state, "SELECT count(*) FROM conversations").await, 2);
+        assert_eq!(count(&state, "SELECT count(*) FROM messages WHERE content = 'Reading.'").await, 2);
+        assert_eq!(count(&state, "SELECT sum(output_tokens) FROM token_usage").await, 5);
+    }
+
+    #[tokio::test]
+    async fn rows_split_by_older_versions_are_merged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path().join("t.db")).await;
+        // What v3.6.0 stored when it read a1 and a2 in separate passes
+        state
+            .db
+            .call(|c| {
+                let conv = generate_id(&["claude-code", "s1"]);
+                let part = generate_id(&[&conv, "a2"]);
+                c.execute("INSERT INTO conversations (id, agent, title, created_at, updated_at) VALUES (?1, 'claude-code', 'please read it', 'x', 'x')", [&conv])?;
+                c.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES (?1, ?2, 'assistant', 'x')", [&part, &conv])?;
+                c.execute("INSERT INTO tool_calls (id, message_id, conversation_id, name, created_at) VALUES (?1, ?2, ?3, 'Read', 'x')", [&generate_id(&[&conv, "t1"]), &part, &conv])?;
+                c.execute("INSERT INTO plans (id, conversation_id, source_message_id, title, total_steps, created_at) VALUES ('p', ?1, ?2, 'Plan', 1, 'x')", [&conv, &part])?;
+                c.execute("INSERT INTO token_usage (id, conversation_id, message_id, model, output_tokens, created_at) VALUES (?1, ?2, ?3, 'claude-opus-5-5', 5, 'x')", [&generate_id(&[&conv, "m1"]), &conv, &part])
+            })
+            .await
+            .unwrap();
+
+        ingest(&state, tmp.path(), "s1", &session_lines("s1")).await;
+
+        assert_eq!(count(&state, "SELECT count(*) FROM messages WHERE role = 'assistant'").await, 1);
+        assert_eq!(count(&state, "SELECT count(*) FROM tool_calls tc JOIN messages m ON m.id = tc.message_id WHERE m.content = 'Reading.'").await, 1);
+        assert_eq!(count(&state, "SELECT count(*) FROM token_usage tu JOIN messages m ON m.id = tu.message_id WHERE m.content = 'Reading.'").await, 1);
     }
 }

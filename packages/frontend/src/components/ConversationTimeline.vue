@@ -4,12 +4,14 @@
       <!-- Vertical line connector -->
       <div class="timeline-connector absolute left-[14px] top-2 bottom-2 w-px bg-base-content/20"></div>
       <!-- Event items -->
-      <div
+      <button
         v-for="(event, idx) in events"
         :key="event.key"
         :data-timeline-key="event.key"
-        class="relative flex items-start gap-2 py-1.5 px-1 rounded cursor-pointer hover:bg-base-200 transition-colors"
+        class="relative w-full flex items-start gap-2 py-1.5 px-1 rounded text-left cursor-pointer hover:bg-base-200 transition-colors"
         :class="{ 'bg-primary/10': event.key === activeKey }"
+        :aria-current="event.key === activeKey ? 'location' : undefined"
+        :title="event.label"
         @click="$emit('navigate', event.key, event.turnIndex, event.parentKey)"
       >
         <!-- Icon -->
@@ -25,13 +27,11 @@
           />
         </div>
         <!-- Label -->
-        <span
-          class="text-xs truncate leading-5"
-          :class="labelClass(event)"
-        >
-          {{ event.label }}
+        <span class="min-w-0">
+          <span v-if="event.model" class="block text-xs truncate leading-5 font-mono text-base-content/70">{{ event.model }}</span>
+          <span class="block text-xs truncate leading-5" :class="labelClass(event)">{{ event.label }}</span>
         </span>
-      </div>
+      </button>
     </div>
   </div>
 </template>
@@ -60,7 +60,7 @@ function iconConfig(event: TimelineEvent) {
     case 'assistant-group':
       return { icon: Bot, colorClass: 'text-secondary' };
     case 'compaction':
-      return { icon: Minimize2, colorClass: 'text-warning' };
+      return { icon: Minimize2, colorClass: 'text-base-content/70' };
     case 'subagent':
       switch (event.status) {
         case 'success':
@@ -72,7 +72,7 @@ function iconConfig(event: TimelineEvent) {
         case 'missing':
           return { icon: AlertTriangle, colorClass: 'text-warning' };
         case 'unmatched':
-          return { icon: HelpCircle, colorClass: 'text-base-content/60' };
+          return { icon: HelpCircle, colorClass: 'text-base-content/70' };
         case 'running':
         default:
           // 'running' OR legacy undefined (defensive: older event shapes)
@@ -88,12 +88,12 @@ function labelClass(event: TimelineEvent): string {
     case 'user':
       return 'text-base-content/80 font-medium';
     case 'assistant-group':
-      return 'text-base-content/60';
+      return 'text-base-content/70';
     case 'subagent':
     case 'subagent-batch':
-      return 'text-info/70 pl-2';
+      return 'text-info pl-2';
     case 'compaction':
-      return 'text-warning/70 italic';
+      return 'text-base-content/70 italic';
   }
 }
 </script>

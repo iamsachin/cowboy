@@ -6,119 +6,112 @@
       <DateRangeFilter />
     </div>
 
-    <!-- Error alert -->
-    <div v-if="error" class="alert alert-error">
-      <span>{{ error }}</span>
+    <div v-if="stats?.unpricedModels.length" role="alert" class="alert alert-warning text-sm">
+      <TriangleAlert class="w-4 h-4" aria-hidden="true" />
+      <span>Estimated cost is too low: Cowboy has no price for {{ stats.unpricedModels.join(', ') }}. Updating Cowboy may fix this.</span>
     </div>
 
-    <!-- Loading state -->
-    <div v-if="loading && !overview" class="flex justify-center items-center py-16">
-      <span class="loading loading-spinner loading-lg"></span>
+    <div v-if="overview.error.value" class="card bg-base-200 px-4">
+      <LoadError what="the totals" @retry="overview.reload" />
     </div>
 
-    <!-- Empty state: no data at all -->
-    <div v-else-if="hasNoDataAtAll" class="flex justify-center items-center py-24">
-      <div class="card bg-base-200 shadow-lg max-w-md">
-        <div class="card-body items-center text-center">
-          <MessageSquare class="w-12 h-12 opacity-30 mb-2" />
+    <!-- KPI cards -->
+    <div v-else-if="!isEmpty" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <KpiCard
+        title="Total Tokens"
+        value="--"
+        :raw-value="stats?.totalTokens"
+        :formatter="formatTokenCount"
+        :full-value="stats ? `${stats.totalTokens.toLocaleString('en-US')} tokens` : undefined"
+        :description="dateRangeLabel"
+        :icon="Coins"
+        :trend="stats?.trends.tokensTrend"
+        :trend-label="trendLabel"
+      />
+      <KpiCard
+        title="Estimated Cost"
+        value="--"
+        :raw-value="stats?.estimatedCost"
+        :formatter="formatCost"
+        :round-animation="false"
+        :description="dateRangeLabel"
+        :icon="DollarSign"
+        :trend="stats?.trends.costTrend"
+        :trend-label="trendLabel"
+        lower-is-better
+      />
+      <KpiCard
+        title="Conversations"
+        value="--"
+        :raw-value="stats?.conversationCount"
+        :formatter="formatCount"
+        :description="dateRangeLabel"
+        :icon="MessageSquare"
+        :trend="stats?.trends.conversationsTrend"
+        :trend-label="trendLabel"
+      />
+      <KpiCard
+        title="Active Days"
+        value="--"
+        :raw-value="stats?.activeDays"
+        :formatter="formatCount"
+        :description="dateRangeLabel"
+        :icon="CalendarDays"
+        :trend="stats?.trends.activeDaysTrend"
+        :trend-label="trendLabel"
+      />
+    </div>
+
+    <!-- Not about the chosen dates, so it stays when they are empty -->
+    <UsageWindowCard />
+
+    <div v-if="isEmpty" class="card bg-base-200">
+      <div class="card-body items-center text-center py-16">
+        <template v-if="preset === 'all' && !isCustom">
+          <MessageSquare class="w-12 h-12 opacity-30 mb-2" aria-hidden="true" />
           <h2 class="card-title">No conversations yet</h2>
-          <p class="opacity-60">Start a coding session with Claude Code to see your analytics here.</p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Empty state: no data in selected range -->
-    <div v-else-if="hasNoDataInRange" class="flex justify-center items-center py-24">
-      <div class="card bg-base-200 shadow-lg max-w-md">
-        <div class="card-body items-center text-center">
-          <CalendarDays class="w-12 h-12 opacity-30 mb-2" />
+          <p class="text-base-content/70">Start a coding session with Claude Code to see your analytics here.</p>
+        </template>
+        <template v-else>
+          <CalendarDays class="w-12 h-12 opacity-30 mb-2" aria-hidden="true" />
           <h2 class="card-title">No data in this range</h2>
-          <p class="opacity-60">Try selecting a different date range or "All time".</p>
-        </div>
+          <button class="btn btn-sm" @click="setPreset('all')">Show all time</button>
+        </template>
       </div>
     </div>
 
     <template v-else>
-      <div v-if="overview?.unpricedModels.length" role="alert" class="alert alert-warning text-sm">
-        <TriangleAlert class="w-4 h-4" />
-        <span>Estimated cost is too low: Cowboy has no price for {{ overview.unpricedModels.join(', ') }}. Updating Cowboy may fix this.</span>
-      </div>
-
-      <!-- KPI Cards Grid -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <KpiCard
-          title="Total Tokens"
-          :value="overview ? formatNumber(overview.totalTokens) : '--'"
-          :raw-value="overview?.totalTokens"
-          :formatter="formatNumber"
-          :description="dateRangeLabel"
-          :icon="Coins"
-          :trend="overview?.trends.tokensTrend"
-          :trend-label="trendLabel"
-        />
-        <KpiCard
-          title="Estimated Cost"
-          :value="overview ? formatCurrency(overview.estimatedCost) : '$--'"
-          :raw-value="overview?.estimatedCost"
-          :formatter="formatCurrency"
-          :round-animation="false"
-          :description="dateRangeLabel"
-          :icon="DollarSign"
-          :trend="overview?.trends.costTrend"
-          :trend-label="trendLabel"
-        />
-        <KpiCard
-          title="Conversations"
-          :value="overview ? overview.conversationCount.toString() : '--'"
-          :raw-value="overview?.conversationCount"
-          :formatter="(n: number) => Math.round(n).toLocaleString()"
-          :description="dateRangeLabel"
-          :icon="MessageSquare"
-          :trend="overview?.trends.conversationsTrend"
-          :trend-label="trendLabel"
-        />
-        <KpiCard
-          title="Active Days"
-          :value="overview ? overview.activeDays.toString() : '--'"
-          :raw-value="overview?.activeDays"
-          :formatter="(n: number) => Math.round(n).toString()"
-          :description="dateRangeLabel"
-          :icon="CalendarDays"
-          :trend="overview?.trends.activeDaysTrend"
-          :trend-label="trendLabel"
-        />
-      </div>
-
-      <UsageWindowCard />
-
-      <!-- Charts Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <TokenChart :data="timeseries" :loading="loading" />
-        <CostChart :data="timeseries" :loading="loading" />
-        <ConversationsChart :data="timeseries" :loading="loading" />
-        <ModelDistributionChart :data="modelDistribution" />
-      </div>
-
-      <!-- Top Conversations Widget -->
-      <TopConversationsWidget />
-
-      <!-- Top Sub-agent-heavy Conversations Widget -->
-      <TopSubagentConversationsWidget />
-
-      <!-- Conversation Table -->
-      <div class="bg-base-200 rounded-lg p-4">
-        <h2 class="text-lg font-semibold mb-3">Conversations</h2>
-        <ConversationTable
-          :data="conversations"
-          :loading="conversationsLoading"
-          :page="page"
-          :sort-field="sortField"
-          :sort-order="sortOrder"
-          :new-ids="newIds"
-          @sort="setSort"
-          @page="setPage"
+        <TokenChart v-bind="series" @retry="timeseries.reload" />
+        <PeriodBarChart
+          v-bind="series"
+          :title="`Cost ${per}`"
+          what="costs"
+          field="cost"
+          color="rgba(52, 211, 153, 0.8)"
+          :format="formatCost"
+          @retry="timeseries.reload"
+        />
+        <PeriodBarChart
+          v-bind="series"
+          :title="`Conversations ${per}`"
+          what="conversations"
+          field="conversationCount"
+          color="rgba(96, 165, 250, 0.8)"
+          :format="formatCount"
+          @retry="timeseries.reload"
+        />
+        <ModelDistributionChart
+          :data="models.data.value"
+          :loading="models.loading.value"
+          :error="models.error.value"
+          @retry="models.reload"
         />
       </div>
+
+      <TopConversationsWidget />
+      <TopSubagentConversationsWidget />
+      <RecentConversations />
     </template>
   </div>
 </template>
@@ -130,88 +123,39 @@ import UsageWindowCard from '../components/UsageWindowCard.vue';
 import KpiCard from '../components/KpiCard.vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
 import TokenChart from '../components/TokenChart.vue';
-import CostChart from '../components/CostChart.vue';
-import ConversationsChart from '../components/ConversationsChart.vue';
+import PeriodBarChart from '../components/PeriodBarChart.vue';
 import ModelDistributionChart from '../components/ModelDistributionChart.vue';
-import ConversationTable from '../components/ConversationTable.vue';
 import TopConversationsWidget from '../components/TopConversationsWidget.vue';
 import TopSubagentConversationsWidget from '../components/TopSubagentConversationsWidget.vue';
+import RecentConversations from '../components/RecentConversations.vue';
+import LoadError from '../components/LoadError.vue';
 import { useDateRange } from '../composables/useDateRange';
 import { useAnalytics } from '../composables/useAnalytics';
-import { useConversations } from '../composables/useConversations';
+import { formatDayRange } from '../utils/dates';
+import { formatCost, formatTokenCount } from '../utils/format-tokens';
 
-const { preset, isCustom, customFrom, customTo } = useDateRange();
-const { overview, timeseries, modelDistribution, loading, error } = useAnalytics();
-const {
-  data: conversations, loading: conversationsLoading, page, sortField, sortOrder, newIds, setSort, setPage,
-} = useConversations();
+const { preset, isCustom, customFrom, customTo, setPreset } = useDateRange();
+const { overview, timeseries, models, granularity } = useAnalytics();
 
-const numberFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const currencyFormatter = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const stats = overview.data;
+const isEmpty = computed(() => stats.value?.conversationCount === 0);
+const series = computed(() => ({
+  data: timeseries.data.value,
+  granularity: granularity.value,
+  loading: timeseries.loading.value,
+  error: timeseries.error.value,
+}));
+const per = computed(() => ({ daily: 'per day', weekly: 'per week', monthly: 'per month' })[granularity.value]);
 
-const dateFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-});
-
-function formatNumber(n: number): string {
-  return numberFormatter.format(n);
-}
-
-function formatCurrency(n: number): string {
-  return currencyFormatter.format(n);
-}
+const formatCount = (n: number) => Math.round(n).toLocaleString('en-US');
 
 const dateRangeLabel = computed(() => {
-  if (isCustom.value && customFrom.value && customTo.value) {
-    const from = new Date(customFrom.value + 'T00:00:00');
-    const to = new Date(customTo.value + 'T00:00:00');
-    return `${dateFormatter.format(from)} \u2013 ${dateFormatter.format(to)}`;
-  }
-  switch (preset.value) {
-    case 'today':
-      return 'Today';
-    case '7d':
-      return 'Last 7 days';
-    case '30d':
-      return 'Last 30 days';
-    case 'all':
-      return 'All time';
-    default:
-      return '';
-  }
-});
-
-const hasNoDataAtAll = computed(() => {
-  return overview.value !== null
-    && overview.value.conversationCount === 0
-    && preset.value === 'all';
-});
-
-const hasNoDataInRange = computed(() => {
-  return overview.value !== null
-    && overview.value.conversationCount === 0
-    && preset.value !== 'all';
+  if (isCustom.value) return formatDayRange(customFrom.value!, customTo.value!);
+  return { today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', all: 'All time' }[preset.value];
 });
 
 const trendLabel = computed(() => {
   if (isCustom.value) return 'vs prior period';
-  switch (preset.value) {
-    case 'today':
-      return 'vs yesterday';
-    case '7d':
-      return 'vs prior 7d';
-    case '30d':
-      return 'vs prior 30d';
-    case 'all':
-      return '';
-    default:
-      return '';
-  }
+  return { today: 'vs yesterday', '7d': 'vs prior 7d', '30d': 'vs prior 30d', all: '' }[preset.value];
 });
 </script>

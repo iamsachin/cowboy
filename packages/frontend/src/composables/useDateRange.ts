@@ -1,29 +1,20 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { addDays, localDay } from '../utils/dates';
 
 export type Preset = 'today' | '7d' | '30d' | 'all';
 
-function formatDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 function computeFromPreset(preset: Preset): { from: string; to: string } {
   const today = new Date();
-  const to = formatDate(today);
+  const to = localDay(today);
 
   switch (preset) {
     case 'today':
       return { from: to, to };
-    case '7d': {
-      const d = new Date(today);
-      d.setDate(d.getDate() - 6);
-      return { from: formatDate(d), to };
-    }
-    case '30d': {
-      const d = new Date(today);
-      d.setDate(d.getDate() - 29);
-      return { from: formatDate(d), to };
-    }
+    case '7d':
+      return { from: localDay(addDays(today, -6)), to };
+    case '30d':
+      return { from: localDay(addDays(today, -29)), to };
     case 'all':
       return { from: '2020-01-01', to };
   }

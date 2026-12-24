@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use tokio_rusqlite::params;
 
 use crate::error::AppError;
-use crate::extractors::DateRangeParams;
+use crate::extractors::{local_day_bounds, DateRangeParams};
 use crate::pricing;
 use crate::server::AppState;
 
@@ -169,9 +169,9 @@ impl TopSubagentParams {
         let to = self
             .to
             .clone()
-            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+            .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
         let from = self.from.clone().unwrap_or_else(|| {
-            (chrono::Utc::now() - chrono::Duration::days(30))
+            (chrono::Local::now() - chrono::Duration::days(30))
                 .format("%Y-%m-%d")
                 .to_string()
         });
@@ -230,7 +230,7 @@ async fn compute_period_stats(
     let stats = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
 
             // Build the agent condition
             let agent_condition = if agent.is_some() {
@@ -313,7 +313,7 @@ async fn compute_period_stats(
 
             // 3. Active days
             let days_sql = format!(
-                "SELECT COUNT(DISTINCT date(conversations.created_at)) FROM conversations
+                "SELECT COUNT(DISTINCT date(conversations.created_at, 'localtime')) FROM conversations
                 WHERE conversations.created_at >= ?1
                     AND conversations.created_at <= ?2{}
                     AND EXISTS (SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id AND messages.role = 'assistant')",
@@ -474,21 +474,21 @@ async fn timeseries(
         .as_deref()
         .unwrap_or_else(|| auto_granularity(&from, &to));
 
-    let date_format = match granularity {
-        "daily" => "%Y-%m-%d",
-        "weekly" => "%Y-W%W",
-        _ => "%Y-%m",
+    // A week is named by its Monday
+    let period_sql = match granularity {
+        "daily" => "date(conversations.created_at, 'localtime')",
+        "weekly" => "date(conversations.created_at, 'localtime', 'weekday 0', '-6 days')",
+        _ => "strftime('%Y-%m', conversations.created_at, 'localtime')",
     };
 
     let from_c = from.clone();
     let to_c = to.clone();
     let agent = params.agent.clone();
-    let date_format = date_format.to_string();
 
     let points = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to_c);
+            let (from_c, to_inclusive) = local_day_bounds(&from_c, &to_c);
             let agent_condition = if agent.is_some() {
                 " AND conversations.agent = ?"
             } else {
@@ -497,7 +497,7 @@ async fn timeseries(
 
             let sql = format!(
                 "SELECT
-                    strftime('{}', conversations.created_at) as period,
+                    {} as period,
                     token_usage.model,
                     SUM(token_usage.input_tokens) as input_tokens,
                     SUM(token_usage.output_tokens) as output_tokens,
@@ -511,7 +511,7 @@ async fn timeseries(
                     AND conversations.created_at <= ?2{}
                 GROUP BY period, token_usage.model
                 ORDER BY period",
-                date_format, agent_condition
+                period_sql, agent_condition
             );
 
             let mut stmt = conn.prepare(&sql)?;
@@ -589,7 +589,7 @@ async fn model_distribution(
     let rows = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
             let agent_condition = if agent.is_some() {
                 " AND conversations.agent = ?"
             } else {
@@ -605,6 +605,7 @@ async fn model_distribution(
                 INNER JOIN conversations ON token_usage.conversation_id = conversations.id
                 WHERE conversations.created_at >= ?1
                     AND conversations.created_at <= ?2{}
+                    AND token_usage.model != '<synthetic>'
                 GROUP BY token_usage.model
                 ORDER BY total_tokens DESC",
                 agent_condition
@@ -648,7 +649,7 @@ async fn filters(
     let response = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
 
             // Distinct projects (non-null)
             let mut stmt = conn.prepare(
@@ -689,7 +690,7 @@ async fn tool_stats(
     let rows = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
             let agent_condition = if agent.is_some() {
                 " AND conversations.agent = ?"
             } else {
@@ -764,7 +765,7 @@ async fn heatmap(
     let rows = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
             let agent_condition = if agent.is_some() {
                 " AND conversations.agent = ?"
             } else {
@@ -773,7 +774,7 @@ async fn heatmap(
 
             let sql = format!(
                 "SELECT
-                    date(conversations.created_at) as date,
+                    date(conversations.created_at, 'localtime') as date,
                     COUNT(*) as count
                 FROM conversations
                 WHERE conversations.created_at >= ?1
@@ -822,7 +823,7 @@ async fn project_stats(
     let rows = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
             let agent_condition = if agent.is_some() {
                 " AND conversations.agent = ?"
             } else {
@@ -1237,7 +1238,7 @@ async fn top_subagent_conversations(
     let rows = state
         .db
         .call(move |conn| {
-            let to_inclusive = format!("{}T23:59:59Z", to);
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
             let agent_condition = if agent.is_some() {
                 " AND c.agent = ?"
             } else {
@@ -1264,6 +1265,7 @@ async fn top_subagent_conversations(
                 WHERE c.parent_conversation_id IS NULL
                     AND tc.name IN ('Task', 'Agent')
                     AND tc.subagent_conversation_id IS NOT NULL
+                    AND (c.project IS NULL OR c.project NOT IN (SELECT project FROM hidden_projects))
                     AND c.created_at >= ?
                     AND c.created_at <= ?{}
                 GROUP BY c.id

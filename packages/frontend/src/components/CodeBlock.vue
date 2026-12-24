@@ -14,7 +14,7 @@
     <div class="flex">
       <!-- Line number gutter -->
       <div
-        class="text-base-content/30 text-right pr-3 pl-3 py-3 select-none text-xs leading-relaxed font-mono"
+        class="text-base-content/70 text-right pr-3 pl-3 py-3 select-none text-xs leading-relaxed font-mono"
         aria-hidden="true"
       >
         <div v-for="n in lineCount" :key="n">{{ n }}</div>

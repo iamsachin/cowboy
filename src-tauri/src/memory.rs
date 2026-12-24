@@ -19,6 +19,8 @@ pub struct MemoryFile {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMemory {
     project: String,
+    /// The short project name conversations use
+    name: String,
     path: String,
     files: Vec<MemoryFile>,
 }
@@ -62,8 +64,10 @@ fn scan(root: &Path) -> Vec<ProjectMemory> {
             }
             // MEMORY.md (the index) first, then alphabetical
             files.sort_by(|a, b| (a.name != "MEMORY.md", &a.name).cmp(&(b.name != "MEMORY.md", &b.name)));
+            let project = e.file_name().to_string_lossy().into_owned();
             Some(ProjectMemory {
-                project: e.file_name().to_string_lossy().into_owned(),
+                name: crate::ingestion::file_discovery::derive_project_name(&project),
+                project,
                 path: dir.to_string_lossy().into_owned(),
                 files,
             })

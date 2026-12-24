@@ -1,11 +1,11 @@
 <template>
   <div class="flex flex-col items-end ml-auto max-w-[85%]">
-    <div class="text-xs text-base-content/50 mb-1">
+    <div class="text-xs text-base-content/70 mb-1">
       You
       <time class="ml-1">{{ formatTime(turn.message.createdAt) }}</time>
     </div>
     <div class="flex items-center gap-1.5 badge badge-outline font-mono text-xs px-2 py-1 h-auto">
-      <Terminal class="w-3 h-3 shrink-0 text-base-content/50" />
+      <Terminal class="w-3 h-3 shrink-0 text-base-content/70" />
       <span>{{ turn.commandText }}</span>
     </div>
   </div>

@@ -2,6 +2,8 @@ import { ref, computed, watch } from 'vue';
 import Fuse from 'fuse.js';
 import type { Router } from 'vue-router';
 import { API_BASE } from '../utils/api-base';
+import { showCheatSheet } from './useKeyboardShortcuts';
+import { useTheme } from './useTheme';
 
 export interface ConversationItem {
   id: string;
@@ -9,6 +11,11 @@ export interface ConversationItem {
   agent: string;
   project: string;
   date: string;
+}
+
+export interface ActionItem {
+  name: string;
+  run: () => void;
 }
 
 export interface PageItem {
@@ -37,7 +44,8 @@ export type PaletteResult =
   | { type: 'page'; item: PageItem }
   | { type: 'conversation'; item: ConversationItem }
   | { type: 'current-subagent'; item: CurrentSubagentItem; index: number }
-  | { type: 'recent-subagent'; item: RecentSubagentItem };
+  | { type: 'recent-subagent'; item: RecentSubagentItem }
+  | { type: 'action'; item: ActionItem };
 
 const PAGES: PageItem[] = [
   { name: 'Overview', path: '/overview', icon: 'LayoutDashboard' },
@@ -53,8 +61,9 @@ const query = ref('');
 const highlightedIndex = ref(0);
 const conversations = ref<ConversationItem[]>([]);
 const loading = ref(false);
-let conversationsLoaded = false;
-let fuseInstance: Fuse<ConversationItem> | null = null;
+const searchFailed = ref(false);
+/** What `conversations` are the results of. */
+const searchedFor = ref<string | null>(null);
 
 // IMPR-10: sub-agent state
 const currentConversationSubagents = ref<CurrentSubagentItem[]>([]);
@@ -63,33 +72,26 @@ const recentSubagents = ref<RecentSubagentItem[]>([]);
 let recentSubagentsLoaded = false;
 let recentSubagentsFuse: Fuse<RecentSubagentItem> | null = null;
 
-function createFuseInstance(items: ConversationItem[]): Fuse<ConversationItem> {
-  return new Fuse(items, {
-    keys: [
-      { name: 'title', weight: 0.7 },
-      { name: 'agent', weight: 0.15 },
-      { name: 'project', weight: 0.15 },
-    ],
-    threshold: 0.4,
-    includeMatches: true,
-    minMatchCharLength: 2,
-    ignoreLocation: true,
-  });
-}
-
 const filteredPages = computed(() => {
   if (!query.value) return PAGES;
   const q = query.value.toLowerCase();
   return PAGES.filter((p) => p.name.toLowerCase().includes(q));
 });
 
-const filteredConversations = computed(() => {
-  if (!query.value) {
-    return conversations.value.slice(0, 10);
-  }
-  if (!fuseInstance) return [];
-  const results = fuseInstance.search(query.value);
-  return results.slice(0, 10).map((r) => r.item);
+// Results of an earlier search are not shown: Enter would open the wrong conversation
+const filteredConversations = computed(() => (searchedFor.value === query.value.trim() ? conversations.value : []));
+
+const { isDark, preference, setTheme } = useTheme();
+
+const ACTIONS = computed<ActionItem[]>(() => [
+  { name: isDark.value ? 'Switch to light theme' : 'Switch to dark theme', run: () => setTheme(isDark.value ? 'light' : 'dark') },
+  ...(preference.value === 'system' ? [] : [{ name: "Follow the Mac's theme", run: () => setTheme('system') }]),
+  { name: 'Show keyboard shortcuts', run: () => { showCheatSheet.value = true; } },
+]);
+
+const filteredActions = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return ACTIONS.value.filter((a) => a.name.toLowerCase().includes(q));
 });
 
 /** Match `sub N` (1-indexed) to jump to a sub-agent in the current conversation. */
@@ -140,37 +142,47 @@ const allResults = computed<PaletteResult[]>(() => {
     ...filteredCurrentSubagents.value,
     ...pages,
     ...convos,
-    ...filteredRecentSubagents.value,
+    ...filteredActions.value.map((item) => ({ type: 'action' as const, item })),
+    ...filteredRecentSubagents.value, // last: these match loosely
   ];
 });
 
-// Reset highlight on query change
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 watch(query, () => {
   highlightedIndex.value = 0;
+  clearTimeout(searchTimer);
+  if (isOpen.value) searchTimer = setTimeout(searchConversations, 200);
 });
 
-export function relativeDate(iso: string): string {
-  const now = Date.now();
-  const then = new Date(iso).getTime();
-  const diffMs = now - then;
-  const diffMin = Math.floor(diffMs / 60_000);
-  const diffHr = Math.floor(diffMs / 3_600_000);
-  const diffDay = Math.floor(diffMs / 86_400_000);
+let latestSearch = 0;
 
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHr < 24) return `${diffHr}h ago`;
-  if (diffDay <= 7) return `${diffDay}d ago`;
-
-  const d = new Date(iso);
-  const month = d.toLocaleString('en-US', { month: 'short' });
-  const day = d.getDate();
-  return `${month} ${day}`;
+/** Asks the server each time, so every conversation is found, also the newest and the oldest. */
+async function searchConversations(): Promise<void> {
+  const search = ++latestSearch;
+  const text = query.value.trim();
+  loading.value = true;
+  searchFailed.value = false;
+  try {
+    const filter = text ? `&kind=all&search=${encodeURIComponent(text)}` : '';
+    const res = await fetch(`${API_BASE}/api/analytics/conversations?from=2020-01-01&limit=10&sort=date&order=desc${filter}`);
+    if (!res.ok) throw new Error();
+    const { rows } = await res.json();
+    if (search !== latestSearch) return;
+    conversations.value = rows.map((r: ConversationItem) => ({
+      id: r.id, title: r.title || 'Untitled', agent: r.agent, project: r.project, date: r.date,
+    }));
+    searchedFor.value = text;
+  } catch {
+    if (search === latestSearch) searchFailed.value = true;
+  } finally {
+    if (search === latestSearch) loading.value = false;
+  }
 }
 
 /**
  * Command palette composable (singleton).
  *
- * Provides Cmd+K palette state, Fuse.js search, and keyboard navigation.
+ * Provides Cmd+K palette state, search, and keyboard navigation.
  * Pass a router instance for navigation (required in App.vue context).
  */
 export function useCommandPalette(router?: Router) {
@@ -179,28 +191,7 @@ export function useCommandPalette(router?: Router) {
     query.value = '';
     highlightedIndex.value = 0;
 
-    if (!conversationsLoaded) {
-      loading.value = true;
-      try {
-        const res = await fetch(`${API_BASE}/api/analytics/conversations?limit=100&sort=date&order=desc`);
-        if (res.ok) {
-          const data = await res.json();
-          conversations.value = (data.rows || []).map((r: any) => ({
-            id: r.id,
-            title: r.title || 'Untitled',
-            agent: r.agent || '',
-            project: r.project || '',
-            date: r.date,
-          }));
-          fuseInstance = createFuseInstance(conversations.value);
-          conversationsLoaded = true;
-        }
-      } catch {
-        // Silently fail -- palette still works for pages
-      } finally {
-        loading.value = false;
-      }
-    }
+    searchConversations();
 
     // IMPR-10: lazy-load recent sub-agents (parallel to conversations).
     if (!recentSubagentsLoaded) {
@@ -247,15 +238,18 @@ export function useCommandPalette(router?: Router) {
     const result = allResults.value[highlightedIndex.value];
     if (!result) return;
 
-    if (router) {
+    if (result.type === 'action') {
+      result.item.run();
+    } else if (router) {
       if (result.type === 'page') {
         router.push(result.item.path);
       } else if (result.type === 'conversation') {
         router.push(`/conversations/${result.item.id}`);
       } else if (result.type === 'current-subagent') {
         // In-page jump: push ?jump= to current route; ConversationDetailPage consumes it.
+        // replace: it stays on this page, so Back must not stop here again
         if (currentConversationId.value) {
-          router.push({
+          router.replace({
             path: `/conversations/${currentConversationId.value}`,
             query: { jump: result.item.toolCallId },
           });
@@ -274,10 +268,14 @@ export function useCommandPalette(router?: Router) {
     isOpen,
     query,
     loading,
+    searchFailed,
+    searchedFor,
+    retrySearch: searchConversations,
     filteredPages,
     filteredConversations,
     filteredCurrentSubagents,
     filteredRecentSubagents,
+    filteredActions,
     allResults,
     highlightedIndex,
     open,
@@ -286,6 +284,5 @@ export function useCommandPalette(router?: Router) {
     navigateDown,
     select,
     setCurrentConversationSubagents,
-    relativeDate,
   };
 }

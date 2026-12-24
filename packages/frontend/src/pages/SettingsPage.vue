@@ -1,425 +1,267 @@
 <template>
-  <div class="px-4 pt-2 pb-4 max-w-3xl mx-auto space-y-8">
+  <div class="px-4 pt-2 pb-4 max-w-3xl mx-auto space-y-4">
     <h1 class="text-2xl font-bold">Settings</h1>
 
-    <!-- Loading state -->
-    <div v-if="loading" class="flex items-center justify-center py-12">
-      <Loader2 class="w-6 h-6 animate-spin opacity-60" />
+    <LoadError v-if="error" what="settings" @retry="reload" />
+    <div v-else-if="!settings" class="flex justify-center py-12">
+      <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
     </div>
 
-    <template v-else-if="settings">
-      <!-- Agent Configuration Section -->
-      <div class="card bg-base-200">
-        <div class="card-body">
-          <h2 class="card-title">
-            <Bot class="w-5 h-5" />
-            Agent Configuration
-          </h2>
-          <div class="divider mt-0"></div>
+    <template v-else>
+      <section class="card bg-base-200">
+        <div class="card-body flex-row items-center justify-between">
+          <h2 class="card-title">Appearance</h2>
+          <ThemeToggle labels />
+        </div>
+      </section>
 
-          <!-- Claude Code -->
-          <div class="space-y-2">
-            <div class="flex items-center gap-3">
-              <input
-                type="checkbox"
-                class="toggle toggle-primary"
-                v-model="form.claudeCodeEnabled"
-              />
-              <span class="font-medium">Claude Code</span>
-            </div>
-            <div class="form-control">
-              <input
-                type="text"
-                class="input input-bordered w-full"
-                placeholder="Log directory path"
-                v-model="form.claudeCodePath"
-                :disabled="!form.claudeCodeEnabled"
-              />
-              <label class="label" v-if="pathValidation['claude-code']">
-                <span
-                  class="label-text-alt"
-                  :class="pathValidation['claude-code'].valid ? 'text-success' : 'text-error'"
-                >
-                  {{ pathValidation['claude-code'].message }}
-                </span>
-              </label>
-            </div>
+      <!-- Where the logs are -->
+      <section class="card bg-base-200">
+        <form class="card-body" @submit.prevent="save">
+          <h2 class="card-title">Claude Code logs</h2>
+          <label class="flex items-center gap-3">
+            <input v-model="form.claudeCodeEnabled" type="checkbox" class="toggle toggle-primary" />
+            <span>Read Claude Code's logs</span>
+          </label>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model="form.claudeCodePath"
+              type="text"
+              class="input flex-1 min-w-60"
+              :class="{ 'input-error': pathProblem }"
+              aria-label="Log folder"
+              aria-describedby="path-status"
+              :aria-invalid="pathProblem"
+              spellcheck="false"
+              :disabled="!form.claudeCodeEnabled"
+              @input="pathCheck = null"
+              @blur="checkPath"
+            />
+            <button v-if="isTauri()" type="button" class="btn" :disabled="!form.claudeCodeEnabled" @click="chooseFolder">Choose folder…</button>
           </div>
-
-          <div class="card-actions justify-end mt-4">
-            <button
-              class="btn btn-primary"
-              :disabled="saving"
-              @click="handleSaveAgent"
-            >
-              <Loader2 v-if="saving" class="w-4 h-4 animate-spin" />
-              Save Agent Settings
+          <p id="path-status" class="text-sm min-h-6" role="status">
+            <template v-if="!form.claudeCodeEnabled"></template>
+            <span v-else-if="pathProblem" class="text-error">
+              {{ form.claudeCodePath.trim() ? "This folder doesn't exist." : 'Choose the folder with the logs.' }}
+              <template v-if="suggestDefault">
+                Did you mean <button type="button" class="link" @click="useDefault">{{ DEFAULT_PATH }}</button>?
+              </template>
+            </span>
+            <span v-else-if="pathCheck" class="text-base-content/70">
+              {{ pathCheck.fileCount === 0 ? 'No logs found in this folder' : `${pathCheck.fileCount.toLocaleString('en-US')} log file${pathCheck.fileCount === 1 ? '' : 's'} found` }}
+            </span>
+          </p>
+          <div class="card-actions justify-end">
+            <button class="btn btn-primary" :disabled="saving || !changed || pathProblem">
+              <span v-if="saving" class="loading loading-spinner loading-xs"></span>
+              Save
             </button>
           </div>
-        </div>
-      </div>
+        </form>
+      </section>
 
-      <!-- Data Management Section -->
-      <div class="card bg-base-200">
+      <section class="card bg-base-200">
         <div class="card-body">
-          <h2 class="card-title">
-            <Database class="w-5 h-5" />
-            Data Management
-          </h2>
-          <div class="divider mt-0"></div>
-
-          <!-- Stats summary -->
-          <div v-if="dbStats" class="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
-            <div class="stat bg-base-300 rounded-lg p-3">
-              <div class="stat-title text-xs">Conversations</div>
-              <div class="stat-value text-lg">{{ dbStats.total.conversations }}</div>
-            </div>
-            <div class="stat bg-base-300 rounded-lg p-3">
-              <div class="stat-title text-xs">Messages</div>
-              <div class="stat-value text-lg">{{ dbStats.total.messages }}</div>
-            </div>
-            <div class="stat bg-base-300 rounded-lg p-3">
-              <div class="stat-title text-xs">Tool Calls</div>
-              <div class="stat-value text-lg">{{ dbStats.total.toolCalls }}</div>
-            </div>
-            <div class="stat bg-base-300 rounded-lg p-3">
-              <div class="stat-title text-xs whitespace-normal">Token Usage Records</div>
-              <div class="stat-value text-lg">{{ dbStats.total.tokenUsage }}</div>
-            </div>
+          <div class="flex items-center justify-between gap-4">
+            <h2 class="card-title">Your data</h2>
+            <button class="btn btn-sm" :disabled="ingestion?.running" @click="readAgain">
+              <RotateCcw class="w-4 h-4" aria-hidden="true" />
+              Read logs again
+            </button>
           </div>
-
-          <div v-if="dbStats && Object.keys(dbStats.byAgent).length > 0" class="flex flex-wrap gap-3 text-sm opacity-70 mt-1">
-            <span v-for="(count, agent) in dbStats.byAgent" :key="agent">
-              {{ agent === 'claude-code' ? 'Claude Code' : agent }}: {{ count }} conversations
-            </span>
-          </div>
-
-          <!-- Danger Zone -->
-          <div class="border border-error rounded-lg p-4 mt-4 space-y-3">
-            <h3 class="text-sm font-semibold text-error">Danger Zone</h3>
-            <p class="text-xs text-base-content/60">
-              Claude Code deletes its own logs after a while. Clearing also removes conversations whose logs are gone, and they can't be read again.
+          <p v-if="dbStats">
+            {{ n(dbStats.total.conversations) }} conversations, {{ n(dbStats.total.messages) }} messages and {{ n(dbStats.total.toolCalls) }} tool calls
+          </p>
+          <div v-if="ingestion?.running" class="space-y-1 text-sm" role="status">
+            <p>
+              Reading logs<template v-if="ingestion.progress">: {{ n(ingestion.progress.files_processed) }} of {{ n(ingestion.progress.total_files) }} files</template>
             </p>
-
-            <div class="flex flex-wrap gap-2">
-              <!-- Clear All Data with countdown -->
-              <button
-                class="btn btn-sm"
-                :class="countdownAction === 'clear-all'
-                  ? (countdownReady ? 'btn-error' : 'btn-error')
-                  : 'btn-error btn-outline'"
-                :disabled="clearing || (countdownAction === 'clear-all' && !countdownReady)"
-                @click="handleCountdownAction('clear-all', () => handleClearAll())"
-              >
-                <span v-if="clearing && countdownAction === 'clear-all'" class="loading loading-spinner loading-xs"></span>
-                <Trash2 v-else class="w-4 h-4" />
-                <template v-if="countdownAction === 'clear-all' && !countdownReady">
-                  Confirm ({{ countdownRemaining }}...)
-                </template>
-                <template v-else-if="countdownAction === 'clear-all' && countdownReady">
-                  Confirm Clear
-                </template>
-                <template v-else>
-                  Clear All Data
-                </template>
-              </button>
-
-              <!-- Refresh All Data with modal -->
-              <button
-                class="btn btn-sm btn-warning btn-outline"
-                :disabled="clearing || ingestionStatus?.running"
-                @click="openRefreshModal()"
-              >
-                <span v-if="clearing && refreshingAll" class="loading loading-spinner loading-xs"></span>
-                <RotateCcw v-else class="w-4 h-4" />
-                Refresh All Data
-              </button>
-            </div>
-          </div>
-
-          <!-- Per-Agent Actions -->
-          <div v-if="dbStats && Object.keys(dbStats.byAgent).length > 0" class="mt-4 space-y-2">
-            <h3 class="text-sm font-semibold">Per-Agent Actions</h3>
-            <div
-              v-for="(count, agent) in dbStats.byAgent"
-              :key="agent"
-              class="flex items-center justify-between bg-base-300 rounded-lg px-4 py-2"
-            >
-              <span class="text-sm">
-                {{ agent === 'claude-code' ? 'Claude Code' : agent }}
-                <span class="opacity-60">-- {{ count }} conversations</span>
-              </span>
-              <div class="flex gap-1">
-                <button
-                  class="btn btn-ghost btn-xs"
-                  :disabled="clearing || ingestionStatus?.running"
-                  @click="handleRefreshAgent(agent as string)"
-                >
-                  <RotateCcw class="w-3 h-3" />
-                  Refresh
-                </button>
-                <!-- Per-agent clear with countdown -->
-                <button
-                  class="btn btn-ghost btn-xs text-error"
-                  :class="countdownAction === `clear-${agent}` ? 'btn-active' : ''"
-                  :disabled="clearing || (countdownAction === `clear-${agent}` && !countdownReady)"
-                  @click="handleCountdownAction(`clear-${agent}`, () => handleClearAgent(agent as string))"
-                >
-                  <Trash2 class="w-3 h-3" />
-                  <template v-if="countdownAction === `clear-${agent}` && !countdownReady">
-                    Confirm ({{ countdownRemaining }}...)
-                  </template>
-                  <template v-else-if="countdownAction === `clear-${agent}` && countdownReady">
-                    Confirm Clear
-                  </template>
-                  <template v-else>
-                    Clear
-                  </template>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Ingestion Progress -->
-          <div v-if="ingestionStatus?.running" class="mt-4 space-y-2">
-            <div class="flex items-center justify-between text-sm">
-              <span class="flex items-center gap-2">
-                <span class="loading loading-spinner loading-xs"></span>
-                Refreshing data...
-              </span>
-              <span v-if="ingestionStatus.progress" class="opacity-60">
-                {{ ingestionStatus.progress.files_processed }} / {{ ingestionStatus.progress.total_files }} files
-              </span>
-            </div>
             <progress
-              class="progress progress-warning w-full"
-              :value="ingestionStatus.progress?.files_processed ?? 0"
-              :max="ingestionStatus.progress?.total_files || 100"
+              class="progress progress-primary w-full"
+              aria-label="Logs read"
+              :value="ingestion.progress?.files_processed"
+              :max="ingestion.progress?.total_files || 1"
             ></progress>
           </div>
+          <p v-else-if="ingestion?.error" class="text-sm text-error" role="alert">Couldn't read the logs: {{ ingestion.error }}</p>
+          <p v-else-if="lastRead" class="text-sm text-base-content/70">Last read {{ lastRead }}</p>
 
-          <!-- Ingestion Error -->
-          <div v-if="ingestionStatus?.error && !ingestionStatus?.running" class="alert alert-error mt-4 text-sm">
-            <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-5 w-5" fill="none" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-            <span>Ingestion failed: {{ ingestionStatus.error }}</span>
-          </div>
-
-          <!-- Ingestion Complete -->
-          <div v-if="ingestionStatus?.last_run && !ingestionStatus?.running && !ingestionStatus?.error" class="alert alert-success mt-4 text-sm">
-            <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-5 w-5" fill="none" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-            <span>Data refreshed successfully ({{ ingestionStatus.last_run.stats.conversations_found }} conversations, {{ ingestionStatus.last_run.stats.files_scanned }} files in {{ Math.round(ingestionStatus.last_run.stats.duration) }}ms)</span>
-          </div>
+          <!-- Only with more than one agent; otherwise it repeats the line above -->
+          <ul v-if="agents.length > 1" class="mt-2 space-y-1 text-sm">
+            <li v-for="[agent, count] in agents" :key="agent" class="flex items-center justify-between gap-3">
+              <span>{{ AGENT_LABELS[agent] ?? agent }}: {{ n(count) }} conversations</span>
+              <button class="btn btn-ghost btn-xs text-error" @click="deleteDialog?.open(count, agent)">Delete…</button>
+            </li>
+          </ul>
         </div>
-      </div>
+      </section>
 
-      <!-- Refresh All Confirmation Modal -->
-      <dialog ref="refreshModal" class="modal modal-bottom sm:modal-middle">
-        <div class="modal-box">
-          <h3 class="font-bold text-lg">Refresh All Data</h3>
-          <p class="py-4">Are you sure you want to refresh all data? This will re-ingest all log files.</p>
-          <div class="modal-action">
-            <button class="btn" @click="closeRefreshModal">Cancel</button>
-            <button class="btn btn-warning" @click="confirmRefreshAll">Confirm</button>
-          </div>
-        </div>
-        <form method="dialog" class="modal-backdrop">
-          <button>close</button>
-        </form>
-      </dialog>
-
-      <!-- About Section -->
-      <div class="card bg-base-200">
+      <section v-if="hidden.length > 0" class="card bg-base-200">
         <div class="card-body">
-          <h2 class="card-title">
-            <Info class="w-5 h-5" />
-            About
-          </h2>
-          <div class="divider mt-0"></div>
+          <h2 class="card-title">Hidden projects</h2>
+          <p class="text-sm text-base-content/70">Left out of lists. Totals still count them.</p>
+          <HiddenProjects :hidden="hidden" @show="setHidden($event, false)" />
+        </div>
+      </section>
 
-          <div class="flex items-center justify-between gap-4 text-sm">
+      <section class="card bg-base-200 border border-error">
+        <div class="card-body flex-row flex-wrap items-center justify-between gap-4">
+          <div class="flex-1 min-w-60">
+            <h2 class="card-title">Delete all data</h2>
+            <p class="text-sm text-base-content/70">Conversations whose logs Claude Code has already removed can't be brought back.</p>
+          </div>
+          <button class="btn btn-sm btn-error btn-outline" :disabled="!dbStats || deleting" @click="deleteDialog?.open(dbStats!.total.conversations)">
+            <Trash2 class="w-4 h-4" aria-hidden="true" />
+            Delete all data…
+          </button>
+        </div>
+      </section>
+      <DeleteDataDialog ref="deleteDialog" @confirm="deleteData" />
+
+      <section class="card bg-base-200">
+        <div class="card-body flex-row items-center justify-between">
+          <h2 class="card-title">About</h2>
+          <div class="flex items-center gap-4 text-sm">
             <span>Cowboy {{ currentVersion ?? '…' }}</span>
             <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates()">
-              <Loader2 v-if="checking" class="w-4 h-4 animate-spin" />
-              <RefreshCw v-else class="w-4 h-4" />
+              <span v-if="checking" class="loading loading-spinner loading-xs"></span>
+              <RefreshCw v-else class="w-4 h-4" aria-hidden="true" />
               Check for updates
             </button>
           </div>
         </div>
-      </div>
+      </section>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount } from 'vue';
-import { useSettings } from '../composables/useSettings';
+import { computed, ref, watch } from 'vue';
+import { isTauri } from '@tauri-apps/api/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { RefreshCw, RotateCcw, Trash2 } from 'lucide-vue-next';
+import DeleteDataDialog from '../components/DeleteDataDialog.vue';
+import HiddenProjects from '../components/HiddenProjects.vue';
+import LoadError from '../components/LoadError.vue';
+import ThemeToggle from '../components/ThemeToggle.vue';
+import { useHiddenProjects } from '../composables/useHiddenProjects';
+import { useSettings, type PathValidationResult } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
 import { useUpdateCheck } from '../composables/useUpdateCheck';
-import {
-  Bot,
-  RefreshCw,
-  Loader2,
-  Database,
-  Trash2,
-  RotateCcw,
-  Info,
-} from 'lucide-vue-next';
+import { AGENT_LABELS } from '../utils/agent-constants';
+import { formatDay, localDay } from '../utils/dates';
 
 const {
-  settings,
-  loading,
-  saving,
-  pathValidation,
-  dbStats,
-  clearing,
-  ingestionStatus,
-  saveAgentSettings,
-  validatePath,
-  clearDatabase,
-  refreshDatabase,
-  stopPollingIngestionStatus,
+  settings, error, reload, dbStats, ingestion,
+  saveAgentSettings, validatePath, clearDatabase, readLogsAgain,
 } = useSettings();
-
-const { success: toastSuccess, error: toastError } = useToast();
+const { hidden, setHidden } = useHiddenProjects();
 const { currentVersion, checking, checkForUpdates } = useUpdateCheck();
+const toast = useToast();
 
-// Countdown confirmation state
-const countdownAction = ref<string | null>(null);
-const countdownRemaining = ref(0);
-const countdownReady = ref(false);
-let countdownInterval: ReturnType<typeof setInterval> | null = null;
-let countdownResetTimeout: ReturnType<typeof setTimeout> | null = null;
+const n = (value: number) => value.toLocaleString('en-US');
+const agents = computed(() => Object.entries(dbStats.value?.byAgent ?? {}));
 
-function clearCountdownTimers() {
-  if (countdownInterval) { clearInterval(countdownInterval); countdownInterval = null; }
-  if (countdownResetTimeout) { clearTimeout(countdownResetTimeout); countdownResetTimeout = null; }
-}
+const lastRead = computed(() => {
+  const at = ingestion.value?.last_run?.completed_at;
+  if (!at) return null;
+  const date = new Date(at);
+  const day = localDay(date) === localDay(new Date()) ? 'today' : `on ${formatDay(at)}`;
+  return `${day} at ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+});
 
-function resetCountdown() {
-  clearCountdownTimers();
-  countdownAction.value = null;
-  countdownRemaining.value = 0;
-  countdownReady.value = false;
-}
+// ── Log folder ─────────────────────────────────────────────────────
 
-function handleCountdownAction(actionKey: string, action: () => void) {
-  // If countdown is ready and this is the same action, execute
-  if (countdownAction.value === actionKey && countdownReady.value) {
-    resetCountdown();
-    action();
-    return;
-  }
+const DEFAULT_PATH = '~/.claude/projects';
+const form = ref({ claudeCodePath: '', claudeCodeEnabled: true });
+const pathCheck = ref<PathValidationResult | null>(null);
+const suggestDefault = ref(false);
+const saving = ref(false);
 
-  // If a different action or no action yet, start countdown
-  resetCountdown();
-  countdownAction.value = actionKey;
-  countdownRemaining.value = 3;
-  countdownReady.value = false;
+const pathProblem = computed(() => form.value.claudeCodeEnabled && pathCheck.value?.valid === false);
+const changed = computed(() =>
+  form.value.claudeCodePath !== settings.value?.claudeCodePath || form.value.claudeCodeEnabled !== settings.value?.claudeCodeEnabled);
 
-  countdownInterval = setInterval(() => {
-    countdownRemaining.value--;
-    if (countdownRemaining.value <= 0) {
-      if (countdownInterval) { clearInterval(countdownInterval); countdownInterval = null; }
-      countdownReady.value = true;
-      // Auto-reset after 3 seconds if user doesn't confirm
-      countdownResetTimeout = setTimeout(() => {
-        resetCountdown();
-      }, 3000);
+// Live updates reload the settings too; they must not undo what is being typed
+watch(settings, (now, before) => {
+  if (!now) return;
+  const untouched = !before
+    || (form.value.claudeCodePath === before.claudeCodePath && form.value.claudeCodeEnabled === before.claudeCodeEnabled);
+  if (!untouched) return;
+  form.value = { claudeCodePath: now.claudeCodePath, claudeCodeEnabled: now.claudeCodeEnabled };
+  checkPath();
+});
+
+async function checkPath() {
+  const path = form.value.claudeCodePath.trim();
+  suggestDefault.value = false;
+  if (!path) {
+    pathCheck.value = { valid: false, fileCount: 0 };
+  } else {
+    try {
+      const result = await validatePath(path);
+      if (path !== form.value.claudeCodePath.trim()) return; // changed while checking
+      pathCheck.value = result;
+    } catch {
+      pathCheck.value = null; // the backend checks again on saving
+      return;
     }
-  }, 1000);
-}
-
-onBeforeUnmount(() => {
-  clearCountdownTimers();
-  stopPollingIngestionStatus();
-});
-
-// Refresh modal state
-const refreshModal = ref<HTMLDialogElement | null>(null);
-const refreshingAll = ref(false);
-
-function openRefreshModal() {
-  refreshModal.value?.showModal();
-}
-
-function closeRefreshModal() {
-  refreshModal.value?.close();
-}
-
-async function confirmRefreshAll() {
-  closeRefreshModal();
-  refreshingAll.value = true;
-  const ok = await refreshDatabase();
-  refreshingAll.value = false;
-  if (!ok) {
-    toastError('Failed to refresh database');
+  }
+  if (!pathCheck.value.valid && path !== DEFAULT_PATH) {
+    suggestDefault.value = await validatePath(DEFAULT_PATH).then((r) => r.valid, () => false);
   }
 }
 
-async function handleRefreshAgent(agent: string) {
-  const ok = await refreshDatabase(agent);
-  if (ok) {
-    toastSuccess(`Refreshing ${agent} data...`);
-  } else {
-    toastError(`Failed to refresh ${agent} data`);
+function useDefault() {
+  form.value.claudeCodePath = DEFAULT_PATH;
+  checkPath();
+}
+
+async function chooseFolder() {
+  const folder = await openDialog({ directory: true, defaultPath: pathCheck.value?.valid ? form.value.claudeCodePath : undefined });
+  if (!folder) return;
+  form.value.claudeCodePath = folder;
+  checkPath();
+}
+
+async function save() {
+  if (form.value.claudeCodeEnabled) await checkPath(); // Enter saves without leaving the field first
+  if (pathProblem.value) return;
+  saving.value = true;
+  try {
+    const next = { claudeCodePath: form.value.claudeCodePath.trim(), claudeCodeEnabled: form.value.claudeCodeEnabled };
+    await saveAgentSettings(next);
+    form.value = next;
+    toast.success('Settings saved');
+  } catch {
+    toast.error("Couldn't save the settings", { label: 'Try again', run: save });
+  } finally {
+    saving.value = false;
   }
 }
 
-async function handleClearAll() {
-  const ok = await clearDatabase();
-  if (ok) {
-    toastSuccess('Cleared all data');
-  } else {
-    toastError('Failed to clear database');
+// ── Data ───────────────────────────────────────────────────────────
+
+async function readAgain() {
+  try {
+    await readLogsAgain();
+  } catch {
+    toast.error("Couldn't start reading the logs", { label: 'Try again', run: readAgain });
   }
 }
 
-async function handleClearAgent(agent: string) {
-  const ok = await clearDatabase(agent);
-  if (ok) {
-    toastSuccess(`Cleared all ${agent} data`);
-  } else {
-    toastError(`Failed to clear ${agent} data`);
-  }
-}
+const deleteDialog = ref<InstanceType<typeof DeleteDataDialog> | null>(null);
+const deleting = ref(false);
 
-// Local form state
-const form = ref({
-  claudeCodePath: '',
-  claudeCodeEnabled: true,
-});
-
-// Populate form when settings are loaded
-watch(settings, (val) => {
-  if (val) {
-    form.value = {
-      claudeCodePath: val.claudeCodePath,
-      claudeCodeEnabled: val.claudeCodeEnabled,
-    };
-  }
-});
-
-// Debounced path validation
-let claudeCodeDebounce: ReturnType<typeof setTimeout> | null = null;
-
-watch(() => form.value.claudeCodePath, (val) => {
-  if (claudeCodeDebounce) clearTimeout(claudeCodeDebounce);
-  if (!val || !form.value.claudeCodeEnabled) return;
-  claudeCodeDebounce = setTimeout(() => {
-    validatePath(val, 'claude-code');
-  }, 500);
-});
-
-// Handlers
-async function handleSaveAgent() {
-  const ok = await saveAgentSettings({
-    claudeCodePath: form.value.claudeCodePath,
-    claudeCodeEnabled: form.value.claudeCodeEnabled,
-  });
-  if (ok) {
-    toastSuccess('Agent settings saved');
-  } else {
-    toastError('Failed to save agent settings');
+async function deleteData(agent?: string) {
+  deleting.value = true;
+  try {
+    await clearDatabase(agent);
+    toast.success(agent ? `${AGENT_LABELS[agent] ?? agent} data deleted` : 'All data deleted');
+  } catch {
+    toast.error("Couldn't delete the data"); // no "Try again": deleting needs the dialog
+  } finally {
+    deleting.value = false;
   }
 }
 </script>

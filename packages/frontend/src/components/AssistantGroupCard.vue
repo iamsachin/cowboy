@@ -2,28 +2,33 @@
   <div class="bg-base-200 border border-base-300 rounded-lg">
     <!-- Clickable summary header -->
     <div
-      class="cursor-pointer select-none py-2 px-4"
+      class="cursor-pointer select-none py-1.5 px-4"
       @click="$emit('toggle')"
     >
       <div class="flex items-center gap-2 text-xs">
-        <ChevronRight
-          class="w-4 h-4 shrink-0 transition-transform"
-          :class="{ 'rotate-90': expanded }"
-        />
-        <span
-          v-if="modelBadge.label"
-          class="badge badge-sm"
-          :class="modelBadge.cssClass"
-        >{{ modelBadge.label }}</span>
-        <span v-if="group.toolCallCount > 0" class="text-base-content/50">
-          {{ group.toolCallCount }} tool call{{ group.toolCallCount === 1 ? '' : 's' }}
-        </span>
-        <span class="text-base-content/50">
-          {{ group.messageCount }} message{{ group.messageCount === 1 ? '' : 's' }}
-        </span>
+        <!-- The button's click bubbles to the header, which does the toggling -->
+        <button class="flex items-center gap-2 min-h-6 cursor-pointer" :aria-expanded="expanded">
+          <ChevronRight
+            class="w-4 h-4 shrink-0 transition-transform"
+            :class="{ 'rotate-90': expanded }"
+            aria-hidden="true"
+          />
+          <span
+            v-if="modelBadge.label"
+            class="badge badge-sm"
+            :class="modelBadge.cssClass"
+          >{{ modelBadge.label }}</span>
+          <span v-if="group.toolCallCount > 0" class="text-base-content/70">
+            {{ group.toolCallCount }} tool call{{ group.toolCallCount === 1 ? '' : 's' }}
+          </span>
+          <span class="text-base-content/70">
+            {{ group.messageCount }} message{{ group.messageCount === 1 ? '' : 's' }}
+          </span>
+          <span v-if="failedCount > 0" class="badge badge-sm badge-error">{{ failedCount }} failed</span>
+        </button>
         <span
           v-if="duration"
-          class="text-base-content/50"
+          class="text-base-content/70"
         >{{ duration }}</span>
         <TokenBreakdownPopover
           v-if="groupTokens"
@@ -34,18 +39,18 @@
           :cost="groupTokens.cost"
           :context-tokens="groupTokens.contextTokens"
         >
-          <span class="text-base-content/50">
+          <span class="text-base-content/70">
             {{ formatTokenCount(groupTokens.contextTokens) }} ctx / {{ formatTokenCount(groupTokens.outputTokens) }} out
           </span>
         </TokenBreakdownPopover>
-        <span v-if="groupTokens?.cost != null" class="text-success/70">
+        <span v-if="groupTokens?.cost != null" class="text-success">
           {{ formatCost(groupTokens.cost) }}
         </span>
-        <span class="text-base-content/40 ml-auto">{{ formatTime(group.firstTimestamp) }}</span>
+        <span class="text-base-content/70 ml-auto">{{ formatTime(group.firstTimestamp) }}</span>
       </div>
 
       <!-- File names row -->
-      <div v-if="displayedFilenames" class="text-xs text-base-content/40 pl-6 truncate">
+      <div v-if="displayedFilenames" class="text-xs text-base-content/70 pl-6 truncate">
         {{ displayedFilenames }}
       </div>
     </div>
@@ -55,16 +60,18 @@
       <div
         v-for="turn in group.turns"
         :key="turn.message.id"
+        :data-message-id="turn.message.id"
         class="pl-3"
+        style="scroll-margin-top: 3rem"
       >
         <!-- Thinking section (animated toggle) -->
         <div v-if="turn.message.thinking" class="bg-purple-500/5 border-l-2 border-purple-400 rounded-r mb-2 pl-3 py-1">
           <BaseExpandableItem
-            :expanded="expandedThinking.has(turn.message.id)"
+            :expanded="openItems.get(turn.message.id) ?? false"
             :icon="Brain"
             icon-class="text-purple-400"
             label="Thinking"
-            @toggle="toggleThinking(turn.message.id)"
+            @toggle="openItems.set(turn.message.id, !openItems.get(turn.message.id))"
           >
             <div class="text-xs pl-2 pb-2 pr-3 text-base-content/70 thinking-content" v-html="renderMarkdown(turn.message.thinking!)"></div>
           </BaseExpandableItem>
@@ -78,7 +85,7 @@
               class="relative group/copy"
             >
               <button
-                class="btn btn-xs btn-ghost absolute top-1 right-1 opacity-0 group-hover/copy:opacity-100 transition-opacity z-10"
+                class="btn btn-xs btn-ghost absolute top-1 right-1 opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 transition-opacity z-10"
                 @click.stop="copyContent(block.content, `${turn.message.id}-${idx}`)"
               >
                 <Check v-if="copiedBlockKey === `${turn.message.id}-${idx}`" class="w-3 h-3 text-success" />
@@ -115,7 +122,6 @@
               v-if="slot.kind === 'batch'"
               :toolCalls="slot.toolCalls"
               :isActive="isActive"
-              :parentModel="group.model"
             />
             <!-- Single slot: unchanged rendering path -->
             <div
@@ -128,14 +134,13 @@
                 :autoExpand="slot.toolCall.id === autoExpandToolCallId"
                 :tokenInfo="slotIdx === (renderSlotsByTurn.get(turn.message.id) ?? []).length - 1 ? formatTurnTokenInfo(turn) : undefined"
                 :isActive="isActive"
-                :parentModel="group.model"
               />
             </div>
           </template>
         </div>
 
         <!-- Per-turn token info (only for turns without tool calls) -->
-        <div v-if="getTurnTokens(turn) && turn.toolCalls.length === 0" class="text-xs text-base-content/40 mt-1">
+        <div v-if="getTurnTokens(turn) && turn.toolCalls.length === 0" class="text-xs text-base-content/70 mt-1">
           {{ formatTokenCount(getTurnTokens(turn)!.inputTokens + getTurnTokens(turn)!.cacheReadTokens) }} in / {{ formatTokenCount(getTurnTokens(turn)!.outputTokens) }} out
           <span v-if="getTurnTokens(turn)!.cost != null"> &middot; {{ formatCost(getTurnTokens(turn)!.cost!) }}</span>
         </div>
@@ -156,7 +161,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Brain, ChevronRight, Copy, Check } from 'lucide-vue-next';
 import type { MessageTokenUsage, ToolCallRow } from '../types';
 import type { AssistantGroup, AssistantTurn, SystemGroup, SystemMessageCategory } from '../composables/useGroupedTurns';
@@ -164,7 +169,8 @@ import { classifySystemMessage } from '../composables/useGroupedTurns';
 import SystemMessageIndicator from './SystemMessageIndicator.vue';
 import { parseContent, formatTime } from '../utils/content-parser';
 import { stripXmlTags } from '../utils/content-sanitizer';
-import { getLastTextContent, extractFilenames, formatMs } from '../utils/turn-helpers';
+import { getLastTextContent, extractFilenames, formatMs, isFailedCall } from '../utils/turn-helpers';
+import { useOpenItems } from '../composables/useOpenItem';
 import { formatTokenCount, formatCost } from '../utils/format-tokens';
 import { getModelBadge } from '../utils/model-labels';
 import { renderMarkdown } from '../utils/render-markdown';
@@ -235,6 +241,8 @@ const renderSlotsByTurn = computed(() => {
 });
 
 const modelBadge = computed(() => getModelBadge(props.group.model));
+
+const failedCount = computed(() => props.group.turns.reduce((n, t) => n + t.toolCalls.filter(isFailedCall).length, 0));
 
 const lastTextContent = computed(() => getLastTextContent(props.group));
 
@@ -354,16 +362,7 @@ async function copyContent(content: string, blockKey: string): Promise<void> {
   }
 }
 
-// -- Animated thinking blocks (Part B) --
-const expandedThinking = reactive(new Set<string>());
-
-function toggleThinking(messageId: string): void {
-  if (expandedThinking.has(messageId)) {
-    expandedThinking.delete(messageId);
-  } else {
-    expandedThinking.add(messageId);
-  }
-}
+const openItems = useOpenItems();
 </script>
 
 <style>

@@ -9,7 +9,7 @@
         <LiveTokenChart :data="filledTokenRate" />
       </div>
       <!-- Speed indicators -->
-      <div class="flex items-center justify-center gap-3 px-3 py-1.5 text-xs text-base-content/60">
+      <div class="flex items-center justify-center gap-3 px-3 py-1.5 text-xs text-base-content/70">
         <span>&#8593; {{ formatTokenCount(currentInput) }}/min</span>
         <span>&#8595; {{ formatTokenCount(currentOutput) }}/min</span>
       </div>
@@ -17,7 +17,7 @@
     <template v-else>
       <!-- Collapsed: icon only -->
       <div class="flex justify-center py-2">
-        <Activity class="w-4 h-4 text-base-content/60" />
+        <Activity class="w-4 h-4 text-base-content/70" />
       </div>
     </template>
   </div>

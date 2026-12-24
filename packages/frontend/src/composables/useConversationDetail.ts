@@ -1,12 +1,11 @@
 import { ref } from 'vue';
 import type { ConversationDetailResponse } from '../types';
 import { useWebSocket } from './useWebSocket';
-import { groupTurns, type GroupedTurn } from './useGroupedTurns';
+import { groupTurns, turnKey } from './useGroupedTurns';
 import { API_BASE } from '../utils/api-base';
 
 /**
  * Compute group keys from a ConversationDetailResponse.
- * Uses the same turnKey logic as ConversationDetail.vue.
  */
 function computeGroupKeys(detail: ConversationDetailResponse): Set<string> {
   const turns = groupTurns(detail.messages, detail.toolCalls, detail.compactionEvents);
@@ -15,17 +14,6 @@ function computeGroupKeys(detail: ConversationDetailResponse): Set<string> {
     keys.add(turnKey(turn));
   }
   return keys;
-}
-
-function turnKey(turn: GroupedTurn): string {
-  if (turn.type === 'user') return turn.message.id;
-  if (turn.type === 'assistant-group') return turn.turns[0].message.id;
-  if (turn.type === 'system-group') return turn.messages[0].id;
-  if (turn.type === 'slash-command') return turn.message.id;
-  if (turn.type === 'agent-prompt') return turn.message.id;
-  if (turn.type === 'compaction') return turn.id;
-  // clear-divider
-  return turn.message.id;
 }
 
 const DEBOUNCE_MS = 150;
@@ -88,7 +76,8 @@ export function useConversationDetail(conversationId: string) {
 
       data.value = newData;
     } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e);
+      // A failed live update keeps the open conversation; the next one tries again
+      if (isInitial || !data.value) error.value = e instanceof Error ? e.message : String(e);
     } finally {
       if (isInitial) {
         loading.value = false;

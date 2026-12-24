@@ -185,46 +185,26 @@ describe('extractTimelineEvents', () => {
     expect(events[0].label).toBe('Hello');
   });
 
-  it('assistant-group label shows model and tool count', () => {
-    const turns: GroupedTurn[] = [makeAssistantGroup('a1', 'Opus 4', 3)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('Opus 4 \u00b7 3 tools');
+  it('labels an assistant turn with the start of its answer', () => {
+    const turn = makeAssistantGroup('a1', 'Opus 4', 3);
+    turn.turns[0].message.content = '\n## **Done**\n\nThe form works.';
+    expect(extractTimelineEvents([turn])[0].label).toBe('Done');
   });
 
-  it('assistant-group label shows singular "tool" for count of 1', () => {
-    const turns: GroupedTurn[] = [makeAssistantGroup('a1', 'Opus 4', 1)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('Opus 4 \u00b7 1 tool');
+  it('gives the model only when it changes', () => {
+    const events = extractTimelineEvents([
+      makeAssistantGroup('a1', 'Opus 4', 0),
+      makeAssistantGroup('a2', 'Opus 4', 0),
+      makeAssistantGroup('a3', null, 0),
+      makeAssistantGroup('a4', 'Opus 4', 0),
+      makeAssistantGroup('a5', 'Sonnet 4', 0),
+    ]);
+    expect(events.map((e) => e.model)).toEqual(['Opus 4', undefined, undefined, undefined, 'Sonnet 4']);
   });
 
-  it('assistant-group label omits tools when count is 0', () => {
-    const turns: GroupedTurn[] = [makeAssistantGroup('a1', 'Sonnet 4', 0)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('Sonnet 4');
-  });
-
-  it('assistant-group label falls back to "Assistant" when model is null', () => {
-    const turns: GroupedTurn[] = [makeAssistantGroup('a1', null, 2)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('Assistant \u00b7 2 tools');
-  });
-
-  it('compaction label shows token delta in k format', () => {
-    const turns: GroupedTurn[] = [makeCompactionTurn('c1', 20000, 8000)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('-12k tokens');
-  });
-
-  it('compaction label falls back to "Compaction" when no delta', () => {
-    const turns: GroupedTurn[] = [makeCompactionTurn('c1', null, null)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('Compaction');
-  });
-
-  it('compaction label falls back to "Compaction" when delta is 0', () => {
-    const turns: GroupedTurn[] = [makeCompactionTurn('c1', 5000, 5000)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('Compaction');
+  it('compaction label shows the size before and after', () => {
+    expect(extractTimelineEvents([makeCompactionTurn('c1', 168_000, 41_000)])[0].label).toBe('Compacted 168k \u2192 41k');
+    expect(extractTimelineEvents([makeCompactionTurn('c1', null, null)])[0].label).toBe('Context compacted');
   });
 
   it('turnIndex matches the index in the input array', () => {

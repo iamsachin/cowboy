@@ -1,0 +1,6 @@
+{
+  "identifier": "tray",
+  "description": "The menu bar panel hears theme changes from the main window",
+  "windows": ["tray-panel"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

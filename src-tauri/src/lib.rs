@@ -5,6 +5,7 @@ use tauri::{
     Emitter, Manager, PhysicalPosition, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +20,33 @@ fn quit_app(app: tauri::AppHandle) {
 #[tauri::command]
 fn set_tray_pinned(pinned: bool) {
     TRAY_PANEL_PINNED.store(pinned, Ordering::Relaxed);
+}
+
+/// Brings the main window forward, on `path` if one is given. Done here because the menu bar panel
+/// has no permission to control other windows.
+#[tauri::command]
+fn show_main_window(app: tauri::AppHandle, path: Option<String>) {
+    if let Some(panel) = app.get_webview_window("tray-panel") {
+        let _ = panel.hide();
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    if let Some(path) = path {
+        let _ = app.emit_to("main", "navigate", path);
+    }
+}
+
+#[tauri::command]
+fn notify(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
 }
 
 /// Opens the download page in the default browser. The address is fixed so the webview can't pass its own.
@@ -92,6 +120,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // Get the macOS app data directory: ~/Library/Application Support/cowboy/
@@ -105,9 +134,14 @@ pub fn run() {
             // -- Native menu bar --
             let check_updates =
                 MenuItemBuilder::with_id("check-for-updates", "Check for Updates…").build(app)?;
+            let settings = MenuItemBuilder::with_id("settings", "Settings…")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?;
             let app_menu = SubmenuBuilder::new(app, "Cowboy")
                 .about(None::<tauri::menu::AboutMetadata>)
                 .item(&check_updates)
+                .separator()
+                .item(&settings)
                 .separator()
                 .quit()
                 .build()?;
@@ -125,11 +159,10 @@ pub fn run() {
                 .build()?;
             app.set_menu(menu)?;
             app.on_menu_event(|app, event| {
-                if event.id() == "check-for-updates" {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
+                if event.id() == "settings" {
+                    show_main_window(app.clone(), Some("/settings".into()));
+                } else if event.id() == "check-for-updates" {
+                    show_main_window(app.clone(), None);
                     let _ = app.emit_to("main", "check-for-updates", ());
                 }
             });
@@ -197,6 +230,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit_app,
+            show_main_window,
+            notify,
             set_tray_pinned,
             open_release_page,
             check_update,

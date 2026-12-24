@@ -68,6 +68,7 @@ export interface ConversationRow {
   savings: number | null;
   isActive?: boolean;
   hasCompaction?: boolean;
+  starred?: boolean;
   parentConversationId?: string | null;
   parentTitle?: string | null;
   children?: ConversationRow[];
@@ -142,6 +143,7 @@ export interface ConversationDetailResponse {
     parentConversationId?: string | null;
     parentTitle?: string | null;
     isActive?: boolean;
+    starred?: boolean;
   };
   messages: MessageRow[];
   toolCalls: ToolCallRow[];
@@ -155,6 +157,8 @@ export interface ConversationDetailResponse {
   };
   tokenUsageByMessage: Record<string, MessageTokenUsage>;
   compactionEvents?: CompactionEvent[];
+  /** Cost of each sub-agent this conversation started, by its conversation id. */
+  subagentCosts?: Record<string, number>;
 }
 
 export interface ModelDistributionEntry {

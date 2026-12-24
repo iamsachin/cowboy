@@ -1,76 +1,30 @@
-import { ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import type { ToolStatsRow, HeatmapDay, ProjectStatsRow } from '../types';
+import { addDays, localDay } from '../utils/dates';
 import { useDateRange } from './useDateRange';
-import { useWebSocket } from './useWebSocket';
-import { API_BASE } from '../utils/api-base';
+import { useLiveFetch } from './useLiveFetch';
+import { useNow } from './useNow';
+
+/** Weeks shown by the activity heatmap: the last six months, whatever dates are chosen. */
+export const HEATMAP_WEEKS = 26;
+
+const selectedAgent = ref(''); // module-level: kept while visiting other pages
 
 export function useAdvancedAnalytics() {
   const { dateRange } = useDateRange();
-
-  const toolStats = ref<ToolStatsRow[]>([]);
-  const heatmapData = ref<HeatmapDay[]>([]);
-  const projectStats = ref<ProjectStatsRow[]>([]);
-  const loading = ref(false);
-  const selectedAgent = ref<string>('');
-
-  async function fetchToolStats(): Promise<void> {
-    const { from, to } = dateRange.value;
-    let url = `${API_BASE}/api/analytics/tool-stats?from=${from}&to=${to}`;
-    if (selectedAgent.value) url += `&agent=${selectedAgent.value}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Tool stats fetch failed: ${res.status}`);
-    toolStats.value = await res.json();
-  }
-
-  async function fetchHeatmap(): Promise<void> {
-    const { from, to } = dateRange.value;
-    let url = `${API_BASE}/api/analytics/heatmap?from=${from}&to=${to}`;
-    if (selectedAgent.value) url += `&agent=${selectedAgent.value}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Heatmap fetch failed: ${res.status}`);
-    heatmapData.value = await res.json();
-  }
-
-  async function fetchProjectStats(): Promise<void> {
-    const { from, to } = dateRange.value;
-    let url = `${API_BASE}/api/analytics/project-stats?from=${from}&to=${to}`;
-    if (selectedAgent.value) url += `&agent=${selectedAgent.value}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Project stats fetch failed: ${res.status}`);
-    projectStats.value = await res.json();
-  }
-
-  async function fetchAll(): Promise<void> {
-    loading.value = true;
-    try {
-      await Promise.all([fetchToolStats(), fetchHeatmap(), fetchProjectStats()]);
-    } catch (e) {
-      console.error('Advanced analytics fetch error:', e);
-    } finally {
-      loading.value = false;
-    }
-  }
-
-  // Watch dateRange and selectedAgent -- refetch on either change
-  watch(
-    [() => dateRange.value, selectedAgent],
-    () => {
-      fetchAll();
-    },
-    { deep: true, immediate: true }
-  );
-
-  // Live refetch on typed WebSocket events
-  const { on } = useWebSocket();
-  on('conversation:changed', () => fetchAll());
-  on('conversation:created', () => fetchAll());
-  on('system:full-refresh', () => fetchAll());
+  const now = useNow();
+  const agent = computed(() => (selectedAgent.value ? `&agent=${encodeURIComponent(selectedAgent.value)}` : ''));
+  const query = computed(() => `from=${dateRange.value.from}&to=${dateRange.value.to}${agent.value}`);
+  const today = computed(() => localDay(new Date(now.value)));
 
   return {
-    toolStats,
-    heatmapData,
-    projectStats,
-    loading,
     selectedAgent,
+    query,
+    toolStats: useLiveFetch<ToolStatsRow[]>(() => `/api/analytics/tool-stats?${query.value}`),
+    projectStats: useLiveFetch<ProjectStatsRow[]>(() => `/api/analytics/project-stats?${query.value}`),
+    heatmap: useLiveFetch<HeatmapDay[]>(() => {
+      const from = localDay(addDays(new Date(`${today.value}T00:00:00`), -HEATMAP_WEEKS * 7));
+      return `/api/analytics/heatmap?from=${from}&to=${today.value}${agent.value}`;
+    }),
   };
 }

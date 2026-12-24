@@ -3,7 +3,7 @@
     <Eraser class="w-4 h-4 shrink-0" />
     <span class="text-xs font-medium">Context cleared</span>
   </div>
-  <div v-else class="divider text-xs text-base-content/40">/clear — context reset</div>
+  <div v-else class="divider text-xs text-base-content/70">/clear — context reset</div>
 </template>
 
 <script setup lang="ts">

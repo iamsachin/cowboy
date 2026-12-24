@@ -1,210 +1,149 @@
-import { ref, computed, watch, nextTick, type Ref, type ComputedRef } from 'vue';
-import type { CollapseState } from './useCollapseState';
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { turnKey, type GroupedTurn } from './useGroupedTurns';
+import { stripXmlTags } from '../utils/content-sanitizer';
+import type { ToolCallRow } from '../types';
 
 export interface SearchMatch {
-  markEl: HTMLElement;
-  groupId: string | null;
+  turnKey: string;
+  /** Message or tool call to open and scroll to. */
+  itemId?: string;
+  /** It is on screen even while its turn is closed. */
+  alwaysVisible: boolean;
 }
 
-const HIGHLIGHT_CLASS = 'bg-warning/60 rounded-sm';
-const CURRENT_CLASS = 'bg-primary text-primary-content';
+const asText = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value));
+const toolText = (tc: ToolCallRow) => `${tc.name}\n${asText(tc.input)}\n${asText(tc.output)}`;
 
-/**
- * In-conversation text search with DOM TreeWalker highlighting.
- *
- * Walks text nodes inside the container, wraps case-insensitive matches
- * in <mark> elements, and provides prev/next navigation that auto-expands
- * collapsed groups and scrolls matches into view.
- */
-export function useConversationSearch(
-  containerRef: Ref<HTMLElement | null>,
-  collapseState: CollapseState,
-  groupIds: Ref<string[]>,
-) {
+/** Every message and tool call of the conversation that contains the text, on screen or not. */
+export function searchTurns(turns: GroupedTurn[], query: string): SearchMatch[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const has = (text: string | null | undefined) => !!text && text.toLowerCase().includes(q);
+  const matches: SearchMatch[] = [];
+
+  for (const turn of turns) {
+    const key = turnKey(turn);
+    if (turn.type === 'assistant-group') {
+      const withText = turn.turns.filter((t) => t.message.content && stripXmlTags(t.message.content));
+      const last = withText[withText.length - 1]; // shown under a closed turn
+      for (const t of turn.turns) {
+        const inText = has(t.message.content && stripXmlTags(t.message.content));
+        if (inText || has(t.message.thinking)) {
+          matches.push({ turnKey: key, itemId: t.message.id, alwaysVisible: inText && t === last });
+        }
+        for (const tc of t.toolCalls) {
+          if (has(toolText(tc))) matches.push({ turnKey: key, itemId: tc.id, alwaysVisible: false });
+        }
+      }
+    } else if (turn.type === 'system-group') {
+      if (turn.messages.some((m) => has(m.content))) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
+    } else if (turn.type === 'compaction') {
+      if (has(turn.summary)) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
+    } else if (turn.type === 'agent-prompt') {
+      if (has(turn.message.content)) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
+    } else if (has(turn.type === 'slash-command' ? turn.commandText : turn.message.content)) {
+      matches.push({ turnKey: key, alwaysVisible: true });
+    }
+  }
+  return matches;
+}
+
+const HIGHLIGHT = 'conversation-search';
+
+/** Marks the text on screen without touching the page's elements (CSS Custom Highlight API). */
+function highlight(root: HTMLElement | null, query: string, current: Element | null): void {
+  if (typeof CSS === 'undefined' || !CSS.highlights) return; // older macOS: matches are still found and scrolled to
+  CSS.highlights.delete(HIGHLIGHT);
+  CSS.highlights.delete(`${HIGHLIGHT}-current`);
+  const q = query.trim().toLowerCase();
+  if (!root || !q) return;
+
+  const ranges: Range[] = [];
+  const currentRanges: Range[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent!.toLowerCase();
+    for (let at = text.indexOf(q); at !== -1; at = text.indexOf(q, at + q.length)) {
+      if (at + q.length > node.textContent!.length) break; // lower-casing changed the length
+      const range = new Range();
+      range.setStart(node, at);
+      range.setEnd(node, at + q.length);
+      (current?.contains(node) ? currentRanges : ranges).push(range);
+    }
+  }
+  CSS.highlights.set(HIGHLIGHT, new Highlight(...ranges));
+  CSS.highlights.set(`${HIGHLIGHT}-current`, new Highlight(...currentRanges));
+}
+
+export function useConversationSearch(options: {
+  turns: Ref<GroupedTurn[]>;
+  root: Ref<HTMLElement | null>;
+  isExpanded: (key: string) => boolean;
+  /** Opens and scrolls to a match, and returns its element. */
+  reveal: (match: SearchMatch) => Promise<Element | null>;
+}) {
   const query = ref('');
-  const matches = ref<SearchMatch[]>([]);
-  const currentIndex = ref(0);
+  const applied = ref('');
   const isOpen = ref(false);
+  const currentIndex = ref(-1); // -1: nothing visited yet
+  let currentElement: Element | null = null;
 
+  const matches = computed(() => (isOpen.value ? searchTurns(options.turns.value, applied.value) : []));
   const totalMatches = computed(() => matches.value.length);
-  const currentMatchDisplay = computed(() =>
-    matches.value.length > 0 ? currentIndex.value + 1 : 0,
+  const currentMatchDisplay = computed(() => Math.min(currentIndex.value, totalMatches.value - 1) + 1);
+  const closedMatches = computed(
+    () => matches.value.filter((m) => !m.alwaysVisible && !options.isExpanded(m.turnKey)).length,
   );
 
-  function open() {
-    isOpen.value = true;
+  const paint = () => highlight(options.root.value, isOpen.value ? applied.value : '', currentElement);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function apply() {
+    clearTimeout(timer);
+    if (applied.value === query.value) return;
+    applied.value = query.value;
+    currentIndex.value = -1;
+    currentElement = null;
+  }
+  watch(query, () => {
+    clearTimeout(timer);
+    timer = setTimeout(apply, 200);
+  });
+  watch([matches, closedMatches], paint, { flush: 'post' });
+
+  async function move(step: 1 | -1) {
+    apply(); // Enter right after typing searches for what was typed
+    const total = totalMatches.value;
+    if (total === 0) return;
+    const from = currentIndex.value < 0 && step < 0 ? 0 : currentIndex.value;
+    currentIndex.value = (from + step + total) % total;
+    currentElement = await options.reveal(matches.value[currentIndex.value]);
+    paint();
   }
 
   function close() {
     isOpen.value = false;
     query.value = '';
-    clearHighlights();
+    apply();
+    paint();
   }
 
-  function clearHighlights() {
-    for (const match of matches.value) {
-      const mark = match.markEl;
-      const parent = mark.parentNode;
-      if (!parent) continue;
-      const text = document.createTextNode(mark.textContent || '');
-      parent.replaceChild(text, mark);
-      // Merge adjacent text nodes
-      parent.normalize();
-    }
-    matches.value = [];
-    currentIndex.value = 0;
-  }
-
-  function findGroupId(node: Node): string | null {
-    let el: Element | null = node.nodeType === Node.ELEMENT_NODE
-      ? node as Element
-      : node.parentElement;
-    while (el) {
-      const gid = el.getAttribute('data-group-id');
-      if (gid) return gid;
-      el = el.parentElement;
-    }
-    return null;
-  }
-
-  function performSearch(q: string) {
-    clearHighlights();
-
-    const container = containerRef.value;
-    if (!container || !q) return;
-
-    const lowerQuery = q.toLowerCase();
-    const newMatches: SearchMatch[] = [];
-
-    // Collect text nodes first to avoid live NodeList issues during mutation
-    const textNodes: Text[] = [];
-    const walker = document.createTreeWalker(
-      container,
-      NodeFilter.SHOW_TEXT,
-      null,
-    );
-    let node: Text | null;
-    while ((node = walker.nextNode() as Text | null)) {
-      textNodes.push(node);
-    }
-
-    for (const textNode of textNodes) {
-      const text = textNode.textContent || '';
-      const lowerText = text.toLowerCase();
-      const indices: number[] = [];
-      let pos = 0;
-      while (pos < lowerText.length) {
-        const idx = lowerText.indexOf(lowerQuery, pos);
-        if (idx === -1) break;
-        indices.push(idx);
-        pos = idx + lowerQuery.length;
-      }
-
-      if (indices.length === 0) continue;
-
-      const groupId = findGroupId(textNode);
-      const parent = textNode.parentNode;
-      if (!parent) continue;
-
-      // Build replacement fragments
-      const frag = document.createDocumentFragment();
-      let lastEnd = 0;
-
-      for (const idx of indices) {
-        // Text before the match
-        if (idx > lastEnd) {
-          frag.appendChild(document.createTextNode(text.slice(lastEnd, idx)));
-        }
-
-        // The match wrapped in <mark>
-        const mark = document.createElement('mark');
-        mark.className = HIGHLIGHT_CLASS;
-        mark.textContent = text.slice(idx, idx + q.length);
-        frag.appendChild(mark);
-
-        newMatches.push({ markEl: mark, groupId });
-        lastEnd = idx + q.length;
-      }
-
-      // Remaining text after last match
-      if (lastEnd < text.length) {
-        frag.appendChild(document.createTextNode(text.slice(lastEnd)));
-      }
-
-      parent.replaceChild(frag, textNode);
-    }
-
-    matches.value = newMatches;
-    currentIndex.value = 0;
-
-    // Highlight first match as current
-    if (newMatches.length > 0) {
-      updateCurrentHighlight(-1, 0);
-    }
-  }
-
-  function updateCurrentHighlight(oldIdx: number, newIdx: number) {
-    if (oldIdx >= 0 && oldIdx < matches.value.length) {
-      const prev = matches.value[oldIdx].markEl;
-      prev.className = HIGHLIGHT_CLASS;
-    }
-    if (newIdx >= 0 && newIdx < matches.value.length) {
-      const curr = matches.value[newIdx].markEl;
-      curr.className = `${HIGHLIGHT_CLASS} ${CURRENT_CLASS}`;
-    }
-  }
-
-  async function navigateToMatch(newIdx: number) {
-    const match = matches.value[newIdx];
-    if (!match) return;
-
-    // Auto-expand collapsed group
-    if (match.groupId && !collapseState.isExpanded(match.groupId)) {
-      collapseState.expandAll([match.groupId]);
-      await nextTick();
-    }
-
-    match.markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
-
-  function goNext() {
-    if (matches.value.length === 0) return;
-    const oldIdx = currentIndex.value;
-    const newIdx = (oldIdx + 1) % matches.value.length;
-    currentIndex.value = newIdx;
-    updateCurrentHighlight(oldIdx, newIdx);
-    navigateToMatch(newIdx);
-  }
-
-  function goPrev() {
-    if (matches.value.length === 0) return;
-    const oldIdx = currentIndex.value;
-    const newIdx = (oldIdx - 1 + matches.value.length) % matches.value.length;
-    currentIndex.value = newIdx;
-    updateCurrentHighlight(oldIdx, newIdx);
-    navigateToMatch(newIdx);
-  }
-
-  // Debounced search on query change
-  let searchTimeout: ReturnType<typeof setTimeout> | null = null;
-
-  watch(query, (newQuery) => {
-    if (searchTimeout) clearTimeout(searchTimeout);
-    searchTimeout = setTimeout(() => {
-      performSearch(newQuery);
-    }, 200);
+  onScopeDispose(() => {
+    clearTimeout(timer);
+    highlight(null, '', null);
   });
 
   return {
     query,
+    /** False while typing: the counts still belong to the text before. */
+    upToDate: computed(() => query.value === applied.value),
     isOpen,
-    matches,
-    currentIndex,
     totalMatches,
     currentMatchDisplay,
-    open,
+    closedMatches,
+    open: () => { isOpen.value = true; },
     close,
-    goNext,
-    goPrev,
+    goNext: () => move(1),
+    goPrev: () => move(-1),
   };
 }

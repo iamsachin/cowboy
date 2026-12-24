@@ -29,6 +29,7 @@ notify = "8"
 tauri-plugin-dialog = "2.6.0"
 tauri-plugin-fs = "2.4.5"
 tauri-plugin-updater = "2"
+tauri-plugin-notification = "2"
 
 [dev-dependencies]
 tempfile = "3"

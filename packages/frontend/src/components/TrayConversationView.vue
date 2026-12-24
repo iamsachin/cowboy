@@ -9,13 +9,15 @@
         :toolCalls="data.toolCalls"
         :tokenUsageByMessage="data.tokenUsageByMessage"
         :compactionEvents="data.compactionEvents ?? []"
+        :subagentCosts="data.subagentCosts"
         :conversationId="conversationId"
         :newGroupKeys="newGroupKeys"
         :scrollContainerRef="contentRef"
         :isActive="data.conversation.isActive ?? false"
       />
     </div>
-    <div v-else class="flex items-center justify-center h-full text-base-content/40">
+    <LoadError v-else-if="error" class="px-3" what="this conversation" @retry="fetchDetail" />
+    <div v-else class="flex items-center justify-center h-full text-base-content/70">
       <p class="text-sm">No messages yet</p>
     </div>
   </div>
@@ -25,6 +27,7 @@
 import { ref, nextTick, watch } from 'vue';
 import { useConversationDetail } from '../composables/useConversationDetail';
 import ConversationDetail from './ConversationDetail.vue';
+import LoadError from './LoadError.vue';
 
 const props = defineProps<{
   conversationId: string;
@@ -32,7 +35,7 @@ const props = defineProps<{
 
 const contentRef = ref<HTMLElement | null>(null);
 
-const { data, loading, newGroupKeys } = useConversationDetail(props.conversationId);
+const { data, loading, error, fetchDetail, newGroupKeys } = useConversationDetail(props.conversationId);
 
 // Auto-scroll to bottom on initial load
 watch(loading, (isLoading, wasLoading) => {

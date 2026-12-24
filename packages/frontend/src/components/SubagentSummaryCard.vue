@@ -28,7 +28,7 @@
       <HelpCircle class="w-4 h-4 shrink-0" />
       <span class="flex-1">Unmatched sub-agent</span>
     </div>
-    <div class="text-xs text-base-content/50 pl-6 mt-1 italic">
+    <div class="text-xs text-base-content/70 pl-6 mt-1 italic">
       No agentId in output and no matching description
     </div>
   </div>
@@ -44,7 +44,7 @@
         :class="{ 'animate-spin': isActive }"
       />
       <span class="flex-1">{{ runningLabel }}</span>
-      <span v-if="runningElapsed" class="text-base-content/50">{{ runningElapsed }}</span>
+      <span v-if="runningElapsed" class="text-base-content/70">{{ runningElapsed }}</span>
     </div>
   </div>
 
@@ -55,7 +55,15 @@
     :class="statusLook.card"
   >
     <!-- Collapsed: always visible summary -->
-    <div class="cursor-pointer select-none p-3 space-y-1" @click="expanded = !expanded">
+    <div
+      class="cursor-pointer select-none p-3 space-y-1"
+      role="button"
+      tabindex="0"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+      @keydown.enter.prevent="expanded = !expanded"
+      @keydown.space.prevent="expanded = !expanded"
+    >
       <!-- Row 1: Icon, title, status badge, duration -->
       <div class="flex items-center gap-2 text-xs">
         <ChevronRight
@@ -70,8 +78,8 @@
           class="w-3.5 h-3.5 shrink-0"
           :class="statusLook.text"
         />
-        <span class="text-base-content/50 whitespace-nowrap">{{ formattedDuration }}</span>
-        <span v-if="formattedCost" class="text-success/70 whitespace-nowrap">
+        <span class="text-base-content/70 whitespace-nowrap">{{ formattedDuration }}</span>
+        <span v-if="formattedCost" class="text-success whitespace-nowrap">
           · {{ formattedCost }}
         </span>
         <span
@@ -83,7 +91,7 @@
       </div>
 
       <!-- Row 2: Tool breakdown -->
-      <div v-if="toolBreakdownText" class="text-xs text-base-content/50 pl-6">
+      <div v-if="toolBreakdownText" class="text-xs text-base-content/70 pl-6">
         {{ toolBreakdownText }}
       </div>
 
@@ -97,7 +105,7 @@
       </div>
 
       <!-- Row 4: Confidence hint (conditional) -->
-      <div v-if="confidenceHint" class="text-xs text-base-content/30 pl-6 italic">
+      <div v-if="confidenceHint" class="text-xs text-base-content/70 pl-6 italic">
         {{ confidenceHint }}
       </div>
     </div>
@@ -107,32 +115,32 @@
 
       <!-- Dashboard: metadata grid -->
       <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs p-3 bg-base-100/50 rounded-lg">
-        <span class="text-base-content/50">Type</span>
+        <span class="text-base-content/70">Type</span>
         <span>
           <span class="badge badge-xs" :class="typeBadgeClass">{{ subagentType }}</span>
         </span>
 
-        <span class="text-base-content/50">Model</span>
+        <span class="text-base-content/70">Model</span>
         <span>{{ subagentModel }}</span>
 
-        <span class="text-base-content/50">Duration</span>
+        <span class="text-base-content/70">Duration</span>
         <span>{{ formattedDuration }}</span>
 
-        <span class="text-base-content/50">Status</span>
+        <span class="text-base-content/70">Status</span>
         <span>
           <span class="badge badge-xs" :class="statusLook.badge">{{ summary?.status }}</span>
         </span>
 
-        <span class="text-base-content/50">Input tokens</span>
+        <span class="text-base-content/70">Input tokens</span>
         <span>{{ formatTokenCount(summary?.inputTokens ?? 0) }}</span>
 
-        <span class="text-base-content/50">Output tokens</span>
+        <span class="text-base-content/70">Output tokens</span>
         <span>{{ formatTokenCount(summary?.outputTokens ?? 0) }}</span>
 
         <template v-if="(summary?.filesTouched.length ?? 0) > 0">
-          <span class="text-base-content/50">Files touched</span>
+          <span class="text-base-content/70">Files touched</span>
           <span class="badge badge-xs badge-ghost">{{ summary?.filesTouched.length ?? 0 }}</span>
-          <span class="col-span-2 text-base-content/40 break-all whitespace-pre-line">{{ filesTouchedText }}</span>
+          <span class="col-span-2 text-base-content/70 break-all whitespace-pre-line">{{ filesTouchedText }}</span>
         </template>
       </div>
 
@@ -164,7 +172,7 @@
                 :class="getToolIcon(tc.name).colorClass"
               />
               <span class="font-mono">{{ tc.name }}</span>
-              <span class="text-base-content/40 truncate flex-1">{{ extractTarget(tc) }}</span>
+              <span class="text-base-content/70 truncate flex-1">{{ toolTarget(tc) }}</span>
               <CheckCircle2
                 v-if="tc.status === 'completed'"
                 class="w-3 h-3 shrink-0 text-success"
@@ -193,7 +201,7 @@
                 :class="getToolIcon(name).colorClass"
               />
               <span class="font-mono">{{ name }}</span>
-              <span class="text-base-content/40">x{{ count }}</span>
+              <span class="text-base-content/70">x{{ count }}</span>
             </div>
           </div>
         </div>
@@ -213,7 +221,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, inject, watch } from 'vue';
 import {
   Bot, ChevronRight, CheckCircle2, XCircle, AlertCircle, ExternalLink,
   List as ListIcon,
@@ -221,19 +229,20 @@ import {
 } from 'lucide-vue-next';
 import type { ToolCallRow, SubagentSummary, ConversationDetailResponse } from '../types';
 import { formatTokenCount, formatCost } from '../utils/format-tokens';
-import { calculateCost } from '../types/pricing';
 import { getToolIcon } from '../utils/tool-icons';
 import { classifyGhostState } from '../utils/ghost-card-state';
+import { toolTarget } from '../utils/turn-helpers';
+import { useOpenItem } from '../composables/useOpenItem';
+import { SUBAGENT_COSTS } from '../composables/subagentCosts';
 import BaseExpandableItem from './BaseExpandableItem.vue';
 import { API_BASE } from '../utils/api-base';
 
 const props = defineProps<{
   toolCall: ToolCallRow;
   isActive: boolean;
-  parentModel?: string | null;
 }>();
 
-const expanded = ref(false);
+const expanded = useOpenItem(() => props.toolCall.id);
 const showTrace = ref(false);
 const loadingDetail = ref(false);
 const subagentToolCalls = ref<ToolCallRow[]>([]);
@@ -321,24 +330,11 @@ const formattedDuration = computed(() => {
   return `${totalSec}s`;
 });
 
-// NOTE: Uses the parent turn's model for pricing. Sub-agents can use a different model
-// (e.g. Haiku dispatched by an Opus parent). Follow-up: extend SubagentSummary with
-// `subagentModel` populated from src-tauri/src/ingestion/subagent_summarizer.rs and prefer
-// it when present. See FINDINGS.md §5 IMPROVEMENT-4 dependency note.
+// The sub-agent's own cost, at its own model's prices and with cached tokens
+const costs = inject(SUBAGENT_COSTS, null);
 const formattedCost = computed<string | null>(() => {
-  const s = summary.value;
-  if (!s) return null;                           // ghost states — covered by ghostState branches
-  const model = props.parentModel;
-  if (!model) return null;                       // no parent model → no cost attribution
-  const result = calculateCost(
-    model,
-    s.inputTokens ?? 0,
-    s.outputTokens ?? 0,
-    0,                                           // SubagentSummary has no cache token fields
-    0,
-  );
-  if (!result) return null;                      // model not in MODEL_PRICING (exact or fuzzy) → suppress
-  return formatCost(result.cost);
+  const cost = costs?.value[props.toolCall.subagentConversationId ?? ''];
+  return cost == null ? null : formatCost(cost);
 });
 
 const toolBreakdownEntries = computed(() =>
@@ -397,21 +393,7 @@ watch(expanded, async (isExpanded) => {
   } finally {
     loadingDetail.value = false;
   }
-});
-
-function extractTarget(tc: ToolCallRow): string {
-  const input = tc.input as Record<string, unknown> | null;
-  if (!input) return '';
-  if (typeof input.file_path === 'string') return input.file_path;
-  if (typeof input.path === 'string') return input.path;
-  if (typeof input.command === 'string') {
-    return input.command.length > 60
-      ? input.command.slice(0, 60) + '...'
-      : input.command;
-  }
-  if (typeof input.pattern === 'string') return input.pattern;
-  return '';
-}
+}, { immediate: true });
 
 function isLastErroredCall(tc: ToolCallRow, idx: number): boolean {
   if (!isError.value || tc.status !== 'error') return false;

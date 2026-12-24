@@ -12,31 +12,20 @@
           <AlertTriangle class="w-5 h-5" />
           <span>Conversation not found</span>
         </div>
-        <button class="btn btn-ghost btn-sm gap-1" @click="goBack">
-          <ArrowLeft class="w-4 h-4" />
-          Back to conversations
-        </button>
+        <BackButton />
       </div>
 
       <!-- Error state -->
       <div v-else-if="error" class="flex flex-col items-center justify-center min-h-[40vh] gap-4">
-        <div role="alert" class="alert alert-error max-w-md">
-          <span>{{ error }}</span>
-        </div>
-        <button class="btn btn-ghost btn-sm gap-1" @click="goBack">
-          <ArrowLeft class="w-4 h-4" />
-          Back to conversations
-        </button>
+        <LoadError what="this conversation" @retry="fetchDetail" />
+        <BackButton />
       </div>
 
       <!-- Success state -->
       <template v-else-if="data">
         <!-- Back link -->
         <div class="flex items-center gap-1 mb-4">
-          <button class="btn btn-ghost btn-sm gap-1" @click="goBack">
-            <ArrowLeft class="w-4 h-4" />
-            Back to conversations
-          </button>
+          <BackButton />
           <router-link
             v-if="data.conversation.parentConversationId"
             :to="'/conversations/' + data.conversation.parentConversationId"
@@ -51,80 +40,37 @@
         <div class="bg-base-200 rounded-lg p-4 mb-6">
           <h1 class="text-xl font-bold mb-3 flex items-center gap-2">
             <span class="break-words min-w-0">{{ displayTitle }}</span>
-            <span v-if="data.conversation.isActive" class="pulse-dot inline-block"></span>
-            <div class="flex items-center gap-1 shrink-0">
-              <div class="dropdown dropdown-end flex">
-                <button tabindex="0" class="btn btn-ghost btn-xs tooltip tooltip-bottom" data-tip="Export conversation">
-                  <Download class="w-4 h-4" />
-                </button>
-                <ul tabindex="0" class="dropdown-content menu bg-base-200 rounded-box z-10 w-40 p-2 shadow">
-                  <li><a @click="handleExportMarkdown(); closeDropdown()">Markdown</a></li>
-                  <li><a @click="handleExportJson(); closeDropdown()">JSON</a></li>
-                  <li><a @click="handleExportPlainText(); closeDropdown()">Plain Text</a></li>
-                </ul>
-              </div>
-              <button
-                class="btn btn-ghost btn-xs tooltip tooltip-bottom"
-                data-tip="Toggle timeline"
-                @click="handleToggle"
-              >
-                <PanelRight class="w-4 h-4" :class="{ 'text-primary': isOpen }" />
-              </button>
-            </div>
+            <span v-if="data.conversation.isActive" class="pulse-dot inline-block shrink-0" role="img" aria-label="Running" title="Running"></span>
+            <StarButton v-if="!data.conversation.parentConversationId" :id="id" :starred="data.conversation.starred ?? false" />
           </h1>
-          <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-            <!-- Project -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Project:</span>
-              <span>{{ data.conversation.project || '--' }}</span>
+          <div class="flex flex-wrap items-center gap-1 mb-3">
+            <ResumeButton v-if="data.conversation.agent === 'claude-code' && !data.conversation.parentConversationId" :id="id" />
+            <div class="dropdown">
+              <button class="btn btn-sm btn-ghost" aria-haspopup="menu">
+                <Download class="w-4 h-4" aria-hidden="true" />
+                Export
+              </button>
+              <ul class="dropdown-content menu bg-base-300 rounded-box z-20 w-40 p-2 shadow">
+                <li><button @click="exportAs('md')">Markdown</button></li>
+                <li><button @click="exportAs('json')">JSON</button></li>
+                <li><button @click="exportAs('txt')">Plain text</button></li>
+              </ul>
             </div>
-
-            <!-- Agent badge -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Agent:</span>
-              <span class="badge badge-outline badge-sm">{{ data.conversation.agent }}</span>
-            </div>
-
-            <!-- Model -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Model:</span>
-              <span>{{ data.conversation.model || '--' }}</span>
-            </div>
-
-            <!-- Date -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Date:</span>
-              <span>{{ formatDate(data.conversation.createdAt) }}</span>
-            </div>
-
-            <!-- Duration -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Duration:</span>
-              <span>{{ messageDuration }}</span>
-            </div>
-
-            <!-- Total tokens -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Tokens:</span>
-              <span>{{ formatNumber(totalTokens) }}</span>
-              <span
-                v-if="data.tokenSummary.cacheReadTokens > 0"
-                class="text-base-content/50 text-xs"
-              >({{ formatNumber(data.tokenSummary.cacheReadTokens) }} cached)</span>
-            </div>
-
-            <!-- Cost -->
-            <div class="flex items-center gap-1">
-              <span class="text-base-content/60">Cost:</span>
-              <span>{{ data.tokenSummary.cost != null ? formatCost(data.tokenSummary.cost) : 'N/A' }}</span>
-              <span
-                v-if="data.tokenSummary.savings != null && data.tokenSummary.savings > 0"
-                class="text-success text-xs"
-              >
-                (saved {{ formatCost(data.tokenSummary.savings) }})
-              </span>
-            </div>
+            <button class="btn btn-sm btn-ghost" :aria-pressed="isOpen" @click="handleToggle">
+              <PanelRight class="w-4 h-4" :class="{ 'text-primary': isOpen }" aria-hidden="true" />
+              Timeline
+            </button>
           </div>
+          <dl class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            <div v-for="fact in facts" :key="fact.label" class="flex items-baseline gap-1">
+              <dt class="text-base-content/70">{{ fact.label }}:</dt>
+              <dd :title="fact.title">
+                <ProjectLink v-if="fact.label === 'Project'" :name="data.conversation.project" />
+                <template v-else>{{ fact.value }}</template>
+                <span v-if="fact.note" class="ml-1 text-xs" :class="fact.noteClass">{{ fact.note }}</span>
+              </dd>
+            </div>
+          </dl>
         </div>
 
         <!-- Sub-agent overview chip strip (IMPR-2) -->
@@ -134,6 +80,12 @@
           @jump-to="handleSubagentJump"
         />
 
+        <ConversationInsights
+          :turns="detailRef?.turns ?? []"
+          :detail="data"
+          @go-to="(key, toolCallId) => detailRef?.goTo(key, toolCallId, true)"
+        />
+
         <!-- Conversation timeline -->
         <ConversationDetail
           ref="detailRef"
@@ -141,6 +93,7 @@
           :toolCalls="data.toolCalls"
           :tokenUsageByMessage="data.tokenUsageByMessage"
           :compactionEvents="data.compactionEvents ?? []"
+          :subagentCosts="data.subagentCosts"
           :conversationId="id"
           :newGroupKeys="newGroupKeys"
           :scrollContainerRef="scrollContainer"
@@ -169,7 +122,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect, nextTick, onMounted, onUnmounted, onScopeDispose } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, ArrowUpLeft, AlertTriangle, PanelRight, Download } from 'lucide-vue-next';
+import { ArrowUpLeft, AlertTriangle, PanelRight, Download } from 'lucide-vue-next';
 import { useConversationDetail } from '../composables/useConversationDetail';
 import { useTimeline, extractTimelineEvents } from '../composables/useTimeline';
 import { useScrollTracker } from '../composables/useScrollTracker';
@@ -179,22 +132,25 @@ import SubagentOverviewStrip from '../components/SubagentOverviewStrip.vue';
 import { useSubagentList } from '../composables/useSubagentList';
 import { useCommandPalette, type CurrentSubagentItem } from '../composables/useCommandPalette';
 import { cleanTitle} from '../utils/content-sanitizer';
-import { formatCost } from '../utils/format-tokens';
+import { workingTime } from '../utils/turn-helpers';
+import { AGENT_LABELS } from '../utils/agent-constants';
+import { formatDay, formatDayRange, formatSpan, localDay } from '../utils/dates';
+import { formatCost, formatTokenCount } from '../utils/format-tokens';
+import { useToast } from '../composables/useToast';
+import BackButton from '../components/BackButton.vue';
+import ConversationInsights from '../components/ConversationInsights.vue';
+import LoadError from '../components/LoadError.vue';
+import ProjectLink from '../components/ProjectLink.vue';
+import ResumeButton from '../components/ResumeButton.vue';
+import StarButton from '../components/StarButton.vue';
 import { exportAsMarkdown, exportAsJson, exportAsPlainText, downloadFile, sanitizeFilename } from '../utils/conversation-exporter';
 
 const route = useRoute();
 const router = useRouter();
+const toast = useToast();
 const id = route.params.id as string;
 
-function goBack() {
-  if (window.history.state?.back) {
-    router.back();
-  } else {
-    router.push('/conversations');
-  }
-}
-
-const { data, loading, error, notFound, newGroupKeys, refreshing } = useConversationDetail(id);
+const { data, loading, error, notFound, newGroupKeys, fetchDetail } = useConversationDetail(id);
 
 // Sub-agent overview strip: derived from data.toolCalls via reactive refs so
 // IMPR-1's tool_call:changed refetch flips chip state without component re-mount.
@@ -286,7 +242,6 @@ onMounted(() => {
   if (pageRef.value) {
     const main = pageRef.value.closest('main');
     scrollContainer.value = main as HTMLElement | null;
-    if (main) main.scrollTop = 0;
   }
   // Start off-screen right, then slide + fade in after layout settles
   timelineLeft.value = window.innerWidth;
@@ -340,7 +295,7 @@ async function handleToggle() {
 const navigating = ref(false);
 let navigatingTimeout: ReturnType<typeof setTimeout> | null = null;
 
-async function handleTimelineNavigate(key: string, turnIndex: number, parentKey?: string) {
+async function handleTimelineNavigate(key: string, _turnIndex: number, parentKey?: string) {
   // Set navigating flag to prevent observer from interfering
   navigating.value = true;
   if (navigatingTimeout) clearTimeout(navigatingTimeout);
@@ -348,26 +303,8 @@ async function handleTimelineNavigate(key: string, turnIndex: number, parentKey?
   // Manually set activeKey so timeline highlights immediately
   setActiveKey(key);
 
-  // 1. Load more if beyond pagination boundary
-  detailRef.value?.loadUpTo(turnIndex);
-  await nextTick();
-
-  // 2. Auto-expand if collapsed assistant group
-  //    For subagents, expand the parent group first
-  const groupKey = parentKey || key;
-  detailRef.value?.expandGroup(groupKey);
-  await nextTick();
-
-  // 3. Smooth scroll to element
-  //    For subagents, scroll to the specific tool call within the group
-  let el: Element | null = null;
-  if (parentKey) {
-    el = scrollContainer.value?.querySelector(`[data-tool-call-id="${key}"]`) ?? null;
-  }
-  if (!el) {
-    el = scrollContainer.value?.querySelector(`[data-turn-key="${groupKey}"]`) ?? null;
-  }
-  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // A sub-agent's event carries its turn as parentKey
+  await detailRef.value?.goTo(parentKey ?? key, parentKey ? key : undefined);
 
   // Clear navigating flag after scroll settles
   navigatingTimeout = setTimeout(() => { navigating.value = false; }, 600);
@@ -474,19 +411,40 @@ if (import.meta.env.DEV) {
   });
 }
 
-const totalTokens = computed(() => {
-  if (!data.value) return 0;
-  const s = data.value.tokenSummary;
-  return s.inputTokens + s.outputTokens;
-});
-
-const messageDuration = computed(() => {
-  if (!data.value) return '--';
-  const c = data.value.conversation;
-  const first = c.firstMessageAt || c.createdAt;
-  const last = c.lastMessageAt || c.updatedAt;
-  if (first === last) return '--';
-  return formatDuration(first, last);
+const facts = computed(() => {
+  if (!data.value) return [];
+  const { conversation: c, tokenSummary: t, messages, toolCalls } = data.value;
+  const from = c.firstMessageAt || c.createdAt;
+  const to = c.lastMessageAt || c.updatedAt;
+  const working = workingTime(messages, toolCalls);
+  const list: { label: string; value?: string; title?: string; note?: string; noteClass?: string }[] = [
+    { label: 'Project' },
+    { label: 'Agent', value: AGENT_LABELS[c.agent] ?? c.agent },
+    { label: 'Model', value: c.model ?? 'Unknown' },
+    {
+      label: formatDay(from) === formatDay(to) ? 'Date' : 'Dates',
+      value: formatDayRange(from, to),
+      title: `${new Date(from).toLocaleString()} to ${new Date(to).toLocaleString()}`,
+    },
+  ];
+  if (working > 0) {
+    list.push({ label: 'Agent working', value: `about ${formatSpan(working)}`, title: 'Estimate from the log, without the time it waited for you' });
+  }
+  const tokens = t.inputTokens + t.outputTokens;
+  list.push({
+    label: 'Tokens',
+    value: formatTokenCount(tokens),
+    title: `${tokens.toLocaleString('en-US')} tokens`,
+    note: t.cacheReadTokens > 0 ? `+ ${formatTokenCount(t.cacheReadTokens)} cached` : undefined,
+    noteClass: 'text-base-content/70',
+  });
+  list.push({
+    label: 'Cost',
+    value: t.cost != null ? formatCost(t.cost) : 'N/A',
+    note: t.savings ? `(caching saved ${formatCost(t.savings)})` : undefined,
+    noteClass: 'text-success',
+  });
+  return list;
 });
 
 const displayTitle = computed(() => cleanTitle(data.value?.conversation.title || ''));
@@ -496,69 +454,16 @@ watchEffect(() => {
   document.title = `${displayTitle.value} - Cowboy`;
 });
 
-const numberFormatter = new Intl.NumberFormat();
-
-function formatNumber(n: number): string {
-  return numberFormatter.format(n);
-}
-
-function formatDate(isoString: string): string {
+async function exportAs(ext: 'md' | 'json' | 'txt'): Promise<void> {
+  (document.activeElement as HTMLElement | null)?.blur(); // closes the menu
+  if (!data.value) return;
+  const write = { md: exportAsMarkdown, json: exportAsJson, txt: exportAsPlainText }[ext];
+  const name = sanitizeFilename(data.value.conversation.title || 'conversation');
   try {
-    return new Date(isoString).toLocaleDateString(undefined, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    await downloadFile(write(data.value), `${name}-${localDay(new Date())}.${ext}`);
   } catch {
-    return isoString;
+    toast.error("Couldn't save the export", { label: 'Try again', run: () => exportAs(ext) });
   }
-}
-
-function formatDuration(start: string, end: string): string {
-  try {
-    const ms = new Date(end).getTime() - new Date(start).getTime();
-    if (ms < 0) return '--';
-    const totalSeconds = Math.floor(ms / 1000);
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    if (minutes > 0) return `${minutes}m ${seconds}s`;
-    return `${seconds}s`;
-  } catch {
-    return '--';
-  }
-}
-
-function closeDropdown(): void {
-  (document.activeElement as HTMLElement)?.blur();
-}
-
-// --- Export handlers ---
-function getExportFilename(ext: string): string {
-  const title = data.value?.conversation.title || 'conversation';
-  const date = new Date().toISOString().slice(0, 10);
-  return `${sanitizeFilename(title)}-${date}.${ext}`;
-}
-
-function handleExportMarkdown(): void {
-  if (!data.value) return;
-  const content = exportAsMarkdown(data.value);
-  downloadFile(content, getExportFilename('md'), 'text/markdown');
-}
-
-function handleExportJson(): void {
-  if (!data.value) return;
-  const content = exportAsJson(data.value);
-  downloadFile(content, getExportFilename('json'), 'application/json');
-}
-
-function handleExportPlainText(): void {
-  if (!data.value) return;
-  const content = exportAsPlainText(data.value);
-  downloadFile(content, getExportFilename('txt'), 'text/plain');
 }
 </script>
 

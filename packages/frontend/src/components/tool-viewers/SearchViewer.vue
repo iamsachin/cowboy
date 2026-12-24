@@ -10,7 +10,7 @@
       </div>
     </div>
     <div v-if="outputText">
-      <div class="text-base-content/50 mb-1">{{ lines.length }} line{{ lines.length === 1 ? '' : 's' }}</div>
+      <div class="text-base-content/70 mb-1">{{ lines.length }} line{{ lines.length === 1 ? '' : 's' }}</div>
       <pre class="bg-base-300 rounded-lg p-3 whitespace-pre-wrap break-all max-h-80 overflow-y-auto">{{ displayed }}</pre>
       <button v-if="truncated && !showAll" class="btn btn-xs btn-ghost mt-1" @click.stop="showAll = true">
         Show full output

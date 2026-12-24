@@ -22,18 +22,18 @@
         ]"
       >
         <!-- Old line number gutter -->
-        <div class="w-10 text-right pr-1 text-base-content/30 select-none shrink-0">
+        <div class="w-10 text-right pr-1 text-base-content/70 select-none shrink-0">
           {{ line.oldLineNum ?? '' }}
         </div>
         <!-- New line number gutter -->
-        <div class="w-10 text-right pr-2 text-base-content/30 select-none shrink-0">
+        <div class="w-10 text-right pr-2 text-base-content/70 select-none shrink-0">
           {{ line.newLineNum ?? '' }}
         </div>
         <!-- Prefix (+/-/space) -->
         <div class="w-4 text-center select-none shrink-0" :class="{
-          'text-green-400': line.type === 'add',
-          'text-red-400': line.type === 'remove',
-          'text-base-content/30': line.type === 'unchanged',
+          'text-success': line.type === 'add',
+          'text-error': line.type === 'remove',
+          'text-base-content/70': line.type === 'unchanged',
         }">
           {{ line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ' }}
         </div>
@@ -43,7 +43,7 @@
     </div>
 
     <!-- Truncation warning -->
-    <div v-if="diff.truncated" class="mt-2 text-xs text-amber-500">
+    <div v-if="diff.truncated" class="mt-2 text-xs text-warning">
       Diff truncated to 500 lines
     </div>
   </div>

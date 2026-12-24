@@ -4,11 +4,11 @@
   </div>
   <div v-else>
     <!-- Optional description label -->
-    <div v-if="description" class="text-xs text-base-content/50 mb-1">{{ description }}</div>
+    <div v-if="description" class="text-xs text-base-content/70 mb-1">{{ description }}</div>
 
     <!-- Command in terminal-styled block -->
     <div class="bg-base-300 rounded-lg p-3 font-mono text-xs">
-      <span class="text-emerald-400 select-none">$ </span>
+      <span class="text-base-content/70 select-none">$ </span>
       <span class="whitespace-pre-wrap break-words">{{ command }}</span>
     </div>
 

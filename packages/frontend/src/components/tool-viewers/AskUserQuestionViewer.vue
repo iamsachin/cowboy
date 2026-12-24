@@ -13,13 +13,13 @@
           v-for="o in q.options ?? []"
           :key="o.label"
           class="rounded px-2 py-1 border-l-2"
-          :class="isChosen(q.question, o.label) ? 'border-success bg-success/10' : 'border-transparent opacity-70'"
+          :class="isChosen(q.question, o.label) ? 'border-success bg-success/10' : 'border-transparent text-base-content/70'"
         >
           <div class="flex items-center gap-1.5">
             <CircleCheck v-if="isChosen(q.question, o.label)" class="w-3.5 h-3.5 text-success shrink-0" />
             <span class="font-medium">{{ o.label }}</span>
           </div>
-          <div v-if="o.description" class="text-base-content/60">{{ o.description }}</div>
+          <div v-if="o.description" class="text-base-content/70">{{ o.description }}</div>
         </li>
       </ul>
       <!-- Free-text ("Other") answers or anything not matching an option -->
@@ -28,7 +28,7 @@
       </div>
     </div>
     <!-- Declined, errored, or unrecognised results: show the raw output once -->
-    <div v-if="output && questions.some((q) => !answers[q.question])" class="text-base-content/50 whitespace-pre-wrap break-words">{{ output }}</div>
+    <div v-if="output && questions.some((q) => !answers[q.question])" class="text-base-content/70 whitespace-pre-wrap break-words">{{ output }}</div>
   </div>
 </template>
 

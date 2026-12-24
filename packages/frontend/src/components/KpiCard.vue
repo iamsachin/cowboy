@@ -1,14 +1,14 @@
 <template>
   <div class="stat bg-base-200 rounded-box">
     <div class="stat-title text-xs uppercase tracking-wide">{{ title }}</div>
-    <div class="stat-value text-base-content">{{ displayValue }}</div>
+    <div class="stat-value text-base-content" :title="fullValue">{{ displayValue }}</div>
     <div v-if="trend !== undefined || description" class="stat-desc">
       <template v-if="trend !== undefined && trend !== null">
         <span :class="trendColorClass">
           <component :is="trendIcon" class="w-3 h-3 inline" />
           {{ trendText }}
         </span>
-        <span v-if="trendLabel" class="ml-1 opacity-60">{{ trendLabel }}</span>
+        <span v-if="trendLabel" class="ml-1 text-base-content/70">{{ trendLabel }}</span>
       </template>
       <template v-else>
         {{ description }}
@@ -33,6 +33,10 @@ const props = defineProps<{
   rawValue?: number;
   formatter?: (n: number) => string;
   roundAnimation?: boolean;
+  /** Exact number, shown on hover when `value` is shortened. */
+  fullValue?: string;
+  /** Costs: going down is good. Other numbers going up or down is neither. */
+  lowerIsBetter?: boolean;
 }>();
 
 const numericSource = toRef(() => props.rawValue ?? 0);
@@ -53,9 +57,8 @@ const trendText = computed(() => {
 
 const trendColorClass = computed(() => {
   if (props.trend === null || props.trend === undefined) return '';
-  if (props.trend > 0) return 'text-success';
-  if (props.trend < 0) return 'text-error';
-  return 'opacity-60';
+  if (!props.lowerIsBetter || Math.round(props.trend) === 0) return 'text-base-content/70';
+  return props.trend > 0 ? 'text-warning' : 'text-success';
 });
 
 const trendIcon = computed<Component>(() => {

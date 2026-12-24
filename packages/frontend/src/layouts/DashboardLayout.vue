@@ -2,6 +2,13 @@
   <div class="flex h-screen bg-base-300">
     <AppSidebar v-show="!sidebarHidden" />
     <main ref="mainRef" class="flex-1 overflow-y-auto relative">
+      <div v-if="sidebarHidden" class="px-4 pt-2">
+        <button class="btn btn-ghost btn-sm" @click="sidebarHidden = false">
+          <PanelLeftOpen class="w-4 h-4" aria-hidden="true" />
+          Show sidebar
+          <kbd class="kbd kbd-xs">⌘ B</kbd>
+        </button>
+      </div>
       <slot />
     </main>
     <ShortcutCheatSheet />
@@ -10,8 +17,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { nextTick, onUnmounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { PanelLeftOpen } from 'lucide-vue-next';
 import AppSidebar from '../components/AppSidebar.vue';
 import ShortcutCheatSheet from '../components/ShortcutCheatSheet.vue';
 import CommandPalette from '../components/CommandPalette.vue';
@@ -20,13 +28,50 @@ import { useCommandPalette } from '../composables/useCommandPalette';
 
 const { register } = useKeyboardShortcuts();
 const router = useRouter();
-const route = useRoute();
 
-// <main> outlives the pages inside it, so a new page would open at the old scroll position
+// <main> outlives the pages inside it: a new page starts at the top, going back returns to the old place
 const mainRef = ref<HTMLElement | null>(null);
-watch(() => route.path, () => {
-  if (mainRef.value) mainRef.value.scrollTop = 0;
-}, { flush: 'post' });
+const positions = new Map<string, number>();
+let wentBack = false;
+let stopRestoring = () => {};
+
+const offs = [
+  router.options.history.listen(() => { wentBack = true; }),
+  router.beforeEach((_to, from) => { positions.set(from.path, mainRef.value?.scrollTop ?? 0); }),
+  router.afterEach((to, from) => {
+    const target = wentBack ? positions.get(to.path) ?? 0 : 0;
+    wentBack = false;
+    if (to.path !== from.path) restoreScroll(target);
+  }),
+];
+onUnmounted(() => {
+  offs.forEach((off) => off());
+  stopRestoring();
+});
+
+/** The page may still be loading, so keep trying until it is tall enough or the user scrolls. */
+async function restoreScroll(target: number) {
+  stopRestoring();
+  await nextTick();
+  const main = mainRef.value;
+  if (!main) return;
+  main.scrollTop = target;
+  if (main.scrollTop >= target - 1) return;
+
+  const timer = setInterval(() => {
+    main.scrollTop = target;
+    if (main.scrollTop >= target - 1) stopRestoring();
+  }, 50);
+  const timeout = setTimeout(() => stopRestoring(), 2000);
+  const cancel = () => stopRestoring();
+  const events = ['wheel', 'keydown', 'pointerdown'];
+  events.forEach((e) => window.addEventListener(e, cancel, { passive: true }));
+  stopRestoring = () => {
+    clearInterval(timer);
+    clearTimeout(timeout);
+    events.forEach((e) => window.removeEventListener(e, cancel));
+  };
+}
 const { open: openPalette } = useCommandPalette(router);
 
 // Sidebar fully-hidden state (separate from the sidebar's own collapse toggle)
@@ -43,9 +88,6 @@ register({
   handler: () => {
     sidebarHidden.value = !sidebarHidden.value;
   },
-  description: 'Toggle sidebar',
-  label: 'Cmd+B',
-  group: 'App',
 });
 
 // Cmd+K: open command palette
@@ -55,10 +97,16 @@ register({
   handler: () => {
     openPalette();
   },
-  description: 'Open command palette',
-  label: 'Cmd+K',
-  group: 'App',
 });
+
+// Cmd+1 to Cmd+4: pages, Cmd+comma: settings
+const PAGE_KEYS = { 1: '/overview', 2: '/conversations', 3: '/analytics', 4: '/memory', ',': '/settings' };
+for (const [key, path] of Object.entries(PAGE_KEYS)) {
+  register({ key, meta: true, handler: () => { router.push(path); } });
+}
+
+// Cmd+[: back
+register({ key: '[', meta: true, handler: () => { router.back(); } });
 
 // ?: open cheat sheet
 register({
@@ -66,8 +114,5 @@ register({
   handler: () => {
     showCheatSheet.value = true;
   },
-  description: 'Show keyboard shortcuts',
-  label: '?',
-  group: 'General',
 });
 </script>

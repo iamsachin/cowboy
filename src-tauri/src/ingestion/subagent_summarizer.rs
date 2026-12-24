@@ -76,7 +76,11 @@ pub fn summarize_subagent(parse_result: &ParseResult) -> SubagentSummary {
         SubagentStatus::Interrupted
     } else if has_error && all_tool_results.last().map_or(false, |tr| tr.is_error) {
         SubagentStatus::Error
-    } else if last_assistant.map_or(false, |a| a.stop_reason != "end_turn") {
+    } else if last_assistant.is_some_and(|a| {
+        // Newer Claude Code versions finish a sub-agent by calling this tool instead of ending the turn
+        let handed_back = a.tool_use_blocks.last().is_some_and(|t| t.name == "SubagentHandback");
+        a.stop_reason != "end_turn" && !handed_back
+    }) {
         SubagentStatus::Interrupted
     } else {
         SubagentStatus::Success
@@ -238,6 +242,19 @@ mod tests {
         pr.assistant_messages[0].stop_reason = "max_tokens".to_string();
         let summary = summarize_subagent(&pr);
         assert_eq!(summary.status, SubagentStatus::Interrupted);
+    }
+
+    #[test]
+    fn summarize_status_success_when_result_is_handed_back() {
+        let mut pr = make_test_parse_result();
+        pr.assistant_messages[0].stop_reason = "tool_use".to_string();
+        assert_eq!(summarize_subagent(&pr).status, SubagentStatus::Interrupted);
+        pr.assistant_messages[0].tool_use_blocks.push(ToolUseBlock {
+            id: "tu4".to_string(),
+            name: "SubagentHandback".to_string(),
+            input: serde_json::json!({}),
+        });
+        assert_eq!(summarize_subagent(&pr).status, SubagentStatus::Success);
     }
 
     #[test]

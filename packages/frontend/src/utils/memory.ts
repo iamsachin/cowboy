@@ -5,6 +5,8 @@ export interface MemoryFile {
 
 export interface ProjectMemory {
   project: string;
+  /** Short name, the same one conversations use as their project. */
+  name: string;
   path: string;
   files: MemoryFile[];
 }
@@ -50,4 +52,14 @@ export function resolveMemoryLink(href: string, files: MemoryFile[]): MemoryFile
 /** `-Users-me-Desktop-app` → `Desktop-app` (Claude encodes the cwd path with dashes). */
 export function projectLabel(dir: string): string {
   return dir.replace(/^-(Users|home)-[^-]+-/, '') || dir;
+}
+
+/** Files whose name or text contains the search, or every file of a project whose name does. */
+export function filterMemory(projects: ProjectMemory[], search: string): ProjectMemory[] {
+  const q = search.trim().toLowerCase();
+  if (!q) return projects;
+  const has = (text: string) => text.toLowerCase().includes(q);
+  return projects
+    .map((p) => (has(p.name) ? p : { ...p, files: p.files.filter((f) => has(f.name) || has(f.content)) }))
+    .filter((p) => p.files.length > 0);
 }

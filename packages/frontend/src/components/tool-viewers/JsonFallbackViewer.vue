@@ -2,7 +2,7 @@
   <div class="space-y-3">
     <!-- Input section -->
     <div>
-      <div class="text-xs text-base-content/50 mb-1">Input</div>
+      <div class="text-xs text-base-content/70 mb-1">Input</div>
       <div class="relative group">
         <button
           class="btn btn-xs btn-ghost absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity z-10"
@@ -17,7 +17,7 @@
 
     <!-- Output section -->
     <div>
-      <div class="text-xs text-base-content/50 mb-1">Output</div>
+      <div class="text-xs text-base-content/70 mb-1">Output</div>
       <div class="relative group">
         <button
           class="btn btn-xs btn-ghost absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity z-10"

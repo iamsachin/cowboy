@@ -1,7 +1,7 @@
 <template>
   <!-- Image-only message: compact attachment badge, no header/bubble -->
   <div v-if="isImageOnly" class="flex justify-end ml-auto max-w-[85%] -mt-2">
-    <div class="flex items-center gap-1 text-xs text-base-content/50 px-3 py-0.5">
+    <div class="flex items-center gap-1 text-xs text-base-content/70 px-3 py-0.5">
       <ImageIcon class="w-3.5 h-3.5" />
       <span>{{ imageCount }} image{{ imageCount > 1 ? 's' : '' }} attached</span>
     </div>
@@ -9,7 +9,7 @@
 
   <!-- Normal message with content -->
   <div v-else class="flex flex-col items-end ml-auto max-w-[85%]">
-    <div class="text-xs text-base-content/50 mb-1">
+    <div class="text-xs text-base-content/70 mb-1">
       You
       <time class="ml-1">{{ formatTime(message.createdAt) }}</time>
     </div>
@@ -29,13 +29,13 @@
             :language="block.language"
           />
         </template>
-        <div v-if="imageCount > 0" class="flex items-center gap-1 text-xs text-base-content/60" :class="{ 'mt-1': parsedContent.length > 0 }">
+        <div v-if="imageCount > 0" class="flex items-center gap-1 text-xs text-base-content/70" :class="{ 'mt-1': parsedContent.length > 0 }">
           <ImageIcon class="w-3.5 h-3.5" />
           <span>{{ imageCount }} image{{ imageCount > 1 ? 's' : '' }} attached</span>
         </div>
         <button
           v-if="isLong"
-          class="text-xs text-info hover:underline mt-1"
+          class="min-h-6 text-xs underline mt-1"
           @click.stop="showFull = !showFull"
         >
           {{ showFull ? 'Show less' : 'Show more' }}

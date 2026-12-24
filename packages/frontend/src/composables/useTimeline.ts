@@ -1,5 +1,7 @@
 import { ref } from 'vue';
 import type { GroupedTurn } from './useGroupedTurns';
+import { answerStart } from '../utils/turn-helpers';
+import { formatTokenCount } from '../utils/format-tokens';
 import { classifyGhostState } from '../utils/ghost-card-state';
 
 export interface BatchAggregate {
@@ -16,6 +18,8 @@ export interface TimelineEvent {
   key: string;
   type: 'user' | 'assistant-group' | 'compaction' | 'subagent' | 'subagent-batch';
   label: string;
+  /** For assistant-group events: the model, only when it differs from the turn before. */
+  model?: string;
   turnIndex: number;
   /** For subagent / subagent-batch events: the key of the parent assistant-group */
   parentKey?: string;
@@ -38,6 +42,7 @@ export interface TimelineEvent {
  */
 export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
   const events: TimelineEvent[] = [];
+  let lastModel: string | null = null;
 
   for (let i = 0; i < turns.length; i++) {
     const turn = turns[i];
@@ -53,15 +58,15 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
         turnIndex: i,
       });
     } else if (turn.type === 'assistant-group') {
-      const model = turn.model || 'Assistant';
-      const tools = turn.toolCallCount;
       const groupKey = turn.turns[0].message.id;
       events.push({
         key: groupKey,
         type: 'assistant-group',
-        label: `${model}${tools > 0 ? ` \u00b7 ${tools} tool${tools === 1 ? '' : 's'}` : ''}`,
+        label: answerStart(turn),
+        ...(turn.model && turn.model !== lastModel ? { model: turn.model } : {}),
         turnIndex: i,
       });
+      lastModel = turn.model ?? lastModel;
       // Add subagent / subagent-batch entries for Agent/Task tool calls.
       // Contiguous runs of 2+ Task/Agent calls within a single inner turn collapse
       // into a `subagent-batch` event; solo Task/Agent calls remain as `subagent`.
@@ -158,13 +163,12 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
         }
       }
     } else if (turn.type === 'compaction') {
-      const before = turn.tokensBefore ?? 0;
-      const after = turn.tokensAfter ?? 0;
-      const delta = before - after;
       events.push({
         key: turn.id,
         type: 'compaction',
-        label: delta > 0 ? `-${Math.round(delta / 1000)}k tokens` : 'Compaction',
+        label: turn.tokensBefore != null && turn.tokensAfter != null
+          ? `Compacted ${formatTokenCount(turn.tokensBefore)} → ${formatTokenCount(turn.tokensAfter)}`
+          : 'Context compacted',
         turnIndex: i,
       });
     }

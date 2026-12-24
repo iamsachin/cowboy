@@ -1,169 +1,83 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ref, nextTick } from 'vue';
-import { useConversationSearch } from '../../src/composables/useConversationSearch';
-import type { CollapseState } from '../../src/composables/useCollapseState';
-import { computed } from 'vue';
+import { describe, it, expect, vi } from 'vitest';
+import { effectScope, ref } from 'vue';
+import { searchTurns, useConversationSearch } from '../../src/composables/useConversationSearch';
+import { groupTurns } from '../../src/composables/useGroupedTurns';
+import type { MessageRow, ToolCallRow } from '../../src/types';
 
-// Mock useKeyboardShortcuts since it requires component lifecycle
-vi.mock('../../src/composables/useKeyboardShortcuts', () => ({
-  useKeyboardShortcuts: () => ({
-    register: vi.fn(),
-    unregister: vi.fn(),
-    shortcuts: computed(() => []),
-    showCheatSheet: ref(false),
-  }),
-}));
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
+const message = (id: string, role: 'user' | 'assistant', content: string | null, minute: number): MessageRow =>
+  ({ id, role, content, thinking: null, model: null, createdAt: at(minute) }) as MessageRow;
+const call = (id: string, messageId: string, input: unknown, output: unknown, minute: number): ToolCallRow =>
+  ({ id, messageId, name: 'Bash', input, output, status: 'success', duration: null, createdAt: at(minute) }) as ToolCallRow;
 
-function createContainer(html: string): HTMLElement {
-  const el = document.createElement('div');
-  el.innerHTML = html;
-  document.body.appendChild(el);
-  return el;
-}
+const turns = groupTurns(
+  [
+    message('u1', 'user', 'Where is the Invoice code?', 0),
+    message('a1', 'assistant', 'Looking for invoice files.', 1),
+    message('a2', 'assistant', 'It is in billing.ts.', 3),
+    message('u2', 'user', 'Thanks', 4),
+  ],
+  [call('t1', 'a1', { command: 'grep -r invoice src' }, 'src/billing.ts: invoice()', 2)],
+  [],
+);
 
-function mockCollapseState(): CollapseState {
-  const expanded = new Set<string>();
-  return {
-    isExpanded: (id: string) => expanded.has(id),
-    toggle: (id: string) => {
-      if (expanded.has(id)) expanded.delete(id);
-      else expanded.add(id);
-    },
-    expandAll: (ids: string[]) => ids.forEach(id => expanded.add(id)),
-    collapseAll: () => expanded.clear(),
-    expandedCount: computed(() => expanded.size),
-  };
-}
+describe('searchTurns', () => {
+  it('finds messages and tool calls, one match each, whatever the case', () => {
+    expect(searchTurns(turns, 'INVOICE')).toEqual([
+      { turnKey: 'u1', alwaysVisible: true },
+      { turnKey: 'a1', itemId: 'a1', alwaysVisible: false },
+      { turnKey: 'a1', itemId: 't1', alwaysVisible: false },
+    ]);
+  });
+
+  it('knows the last answer is shown under a closed turn', () => {
+    expect(searchTurns(turns, 'billing.ts')).toContainEqual({ turnKey: 'a1', itemId: 'a2', alwaysVisible: true });
+  });
+
+  it('finds nothing for an empty query', () => {
+    expect(searchTurns(turns, '  ')).toEqual([]);
+  });
+});
 
 describe('useConversationSearch', () => {
-  let container: HTMLElement;
-  let containerRef: ReturnType<typeof ref<HTMLElement | null>>;
-  let collapseState: CollapseState;
-  let groupIds: ReturnType<typeof ref<string[]>>;
+  function setup(expanded = false) {
+    const reveal = vi.fn().mockResolvedValue(null);
+    const scope = effectScope();
+    const search = scope.run(() =>
+      useConversationSearch({ turns: ref(turns), root: ref(null), isExpanded: () => expanded, reveal }),
+    )!;
+    search.open();
+    search.query.value = 'invoice';
+    return { search, reveal };
+  }
 
-  beforeEach(() => {
-    document.body.innerHTML = '';
-    container = createContainer(
-      '<div data-group-id="g1"><p>Hello world, this is a test</p></div>' +
-      '<div data-group-id="g2"><p>Another hello here</p></div>' +
-      '<div><p>No group hello text</p></div>'
-    );
-    containerRef = ref(container);
-    collapseState = mockCollapseState();
-    groupIds = ref(['g1', 'g2']);
-  });
-
-  it('returns empty matches for empty query', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = '';
-    await nextTick();
-    // Allow debounce
-    await new Promise(r => setTimeout(r, 300));
-    expect(search.totalMatches.value).toBe(0);
-    expect(search.matches.value).toHaveLength(0);
-  });
-
-  it('finds all case-insensitive matches and wraps in mark elements', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-    expect(search.totalMatches.value).toBe(3);
-    const marks = container.querySelectorAll('mark');
-    expect(marks.length).toBe(3);
-  });
-
-  it('matches are case-insensitive', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'HELLO';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-    expect(search.totalMatches.value).toBe(3);
-  });
-
-  it('goNext increments currentIndex and wraps around', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-
-    expect(search.currentIndex.value).toBe(0);
-    search.goNext();
-    expect(search.currentIndex.value).toBe(1);
-    search.goNext();
-    expect(search.currentIndex.value).toBe(2);
-    // Wrap around
-    search.goNext();
-    expect(search.currentIndex.value).toBe(0);
-  });
-
-  it('goPrev decrements currentIndex and wraps to last', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-
-    expect(search.currentIndex.value).toBe(0);
-    // Wrap to last
-    search.goPrev();
-    expect(search.currentIndex.value).toBe(2);
-    search.goPrev();
-    expect(search.currentIndex.value).toBe(1);
-  });
-
-  it('clearHighlights removes all mark elements and restores text', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-
-    expect(container.querySelectorAll('mark').length).toBe(3);
-
-    search.close();
-    await nextTick();
-
-    expect(container.querySelectorAll('mark').length).toBe(0);
-    // Text content should be preserved
-    expect(container.textContent).toContain('Hello world');
-    expect(container.textContent).toContain('Another hello');
-    expect(container.textContent).toContain('No group hello');
-  });
-
-  it('currentMatchDisplay is 1-indexed', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-
+  it('visits every match in order and starts again', async () => {
+    const { search, reveal } = setup();
+    for (let i = 0; i < 4; i++) await search.goNext();
+    expect(reveal.mock.calls.map(([m]) => m.itemId ?? m.turnKey)).toEqual(['u1', 'a1', 't1', 'u1']);
     expect(search.currentMatchDisplay.value).toBe(1);
-    search.goNext();
-    expect(search.currentMatchDisplay.value).toBe(2);
   });
 
-  it('tracks groupId for each match', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-
-    // First match is in g1, second in g2, third has no group
-    expect(search.matches.value[0].groupId).toBe('g1');
-    expect(search.matches.value[1].groupId).toBe('g2');
-    expect(search.matches.value[2].groupId).toBeNull();
+  it('goes backwards from the start to the last match', async () => {
+    const { search } = setup();
+    await search.goPrev();
+    expect(search.currentMatchDisplay.value).toBe(3);
   });
 
-  it('new search clears previous highlights', async () => {
-    const search = useConversationSearch(containerRef, collapseState, groupIds);
-    search.query.value = 'hello';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-    expect(container.querySelectorAll('mark').length).toBe(3);
+  it('counts the matches inside closed turns', async () => {
+    const closed = setup().search;
+    await closed.goNext();
+    expect(closed.closedMatches.value).toBe(2);
+    const open = setup(true).search;
+    await open.goNext();
+    expect(open.closedMatches.value).toBe(0);
+  });
 
-    search.query.value = 'test';
-    await nextTick();
-    await new Promise(r => setTimeout(r, 300));
-    // Only 1 match for "test"
-    expect(container.querySelectorAll('mark').length).toBe(1);
-    expect(search.totalMatches.value).toBe(1);
+  it('forgets the search when closed', async () => {
+    const { search } = setup();
+    await search.goNext();
+    search.close();
+    expect(search.totalMatches.value).toBe(0);
+    expect(search.query.value).toBe('');
   });
 });

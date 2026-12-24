@@ -1,7 +1,8 @@
 <template>
   <div>
-    <div
-      class="flex items-center gap-2 text-sm cursor-pointer select-none"
+    <button
+      class="flex items-center gap-2 min-h-6 text-sm text-left cursor-pointer select-none"
+      :aria-expanded="expanded"
       @click="$emit('toggle')"
     >
       <ChevronRight
@@ -16,10 +17,11 @@
       />
       <span>{{ label }}</span>
       <slot name="header-extra" />
-    </div>
+    </button>
     <div
       class="thinking-body"
       :class="expanded ? 'thinking-body--expanded' : 'thinking-body--collapsed'"
+      :inert="!expanded"
     >
       <slot />
     </div>

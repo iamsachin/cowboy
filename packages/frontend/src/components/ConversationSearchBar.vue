@@ -11,14 +11,15 @@
       v-if="visible"
       class="bg-base-200 border-b border-base-300 shadow-sm px-3 py-1.5 flex items-center gap-2"
     >
-      <Search class="w-4 h-4 text-base-content/50 shrink-0" />
+      <Search class="w-4 h-4 text-base-content/70 shrink-0" />
 
       <input
         ref="inputRef"
         :value="query"
         type="text"
         class="input input-sm input-bordered flex-1 min-w-0"
-        placeholder="Search in conversation..."
+        placeholder="Search the whole conversation"
+        aria-label="Search the whole conversation"
         @input="$emit('update:query', ($event.target as HTMLInputElement).value)"
         @keydown.enter.exact.prevent="$emit('next')"
         @keydown.shift.enter.exact.prevent="$emit('prev')"
@@ -27,13 +28,15 @@
 
       <span
         v-if="totalMatches > 0"
-        class="text-xs text-base-content/60 whitespace-nowrap tabular-nums"
+        role="status"
+        class="text-xs text-base-content/70 whitespace-nowrap tabular-nums"
       >
-        {{ currentMatch }} of {{ totalMatches }}
+        {{ currentMatch > 0 ? `${currentMatch} of ${totalMatches}` : `${totalMatches} match${totalMatches === 1 ? '' : 'es'}` }}<template v-if="closedMatches > 0">, {{ closedMatches }} inside closed turns</template>
       </span>
       <span
-        v-else-if="query.length > 0"
-        class="text-xs text-base-content/40 whitespace-nowrap"
+        v-else-if="upToDate && query.trim()"
+        role="status"
+        class="text-xs text-base-content/70 whitespace-nowrap"
       >
         No matches
       </span>
@@ -41,7 +44,8 @@
       <button
         class="btn btn-ghost btn-xs btn-square"
         :disabled="totalMatches === 0"
-        title="Previous match (Shift+Enter)"
+        title="Previous match (⇧ Enter)"
+        aria-label="Previous match"
         @click="$emit('prev')"
       >
         <ChevronUp class="w-4 h-4" />
@@ -51,6 +55,7 @@
         class="btn btn-ghost btn-xs btn-square"
         :disabled="totalMatches === 0"
         title="Next match (Enter)"
+        aria-label="Next match"
         @click="$emit('next')"
       >
         <ChevronDown class="w-4 h-4" />
@@ -58,7 +63,8 @@
 
       <button
         class="btn btn-ghost btn-xs btn-square"
-        title="Close (Escape)"
+        title="Close (Esc)"
+        aria-label="Close search"
         @click="$emit('close')"
       >
         <X class="w-4 h-4" />
@@ -75,6 +81,8 @@ const props = defineProps<{
   query: string;
   currentMatch: number;
   totalMatches: number;
+  closedMatches: number;
+  upToDate: boolean;
   visible: boolean;
 }>();
 

@@ -183,7 +183,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(table_count, 9, "Expected 9 application tables");
+        assert_eq!(table_count, 11, "Expected 11 application tables");
 
         // Verify specific table names exist
         let expected_tables = vec![
@@ -196,6 +196,8 @@ mod tests {
             "compaction_events",
             "ingested_files",
             "settings",
+            "starred_conversations",
+            "hidden_projects",
         ];
 
         for table_name in expected_tables {

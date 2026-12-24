@@ -5,18 +5,20 @@
     @click.self="close"
   >
     <div class="modal-box max-w-lg">
-      <h3 class="font-bold text-lg mb-4">Keyboard Shortcuts</h3>
+      <h3 class="font-bold text-lg mb-4">Keyboard shortcuts</h3>
 
-      <template v-for="group in groupedShortcuts" :key="group.name">
-        <h4 class="text-sm font-semibold text-base-content/60 mt-4 mb-2">{{ group.name }}</h4>
+      <template v-for="group in GROUPS" :key="group.name">
+        <h4 class="text-sm font-semibold text-base-content/70 mt-4 mb-2">{{ group.name }}</h4>
         <div class="space-y-1">
           <div
             v-for="s in group.items"
-            :key="s.label"
+            :key="s.description"
             class="flex items-center justify-between py-1.5 px-2 rounded hover:bg-base-200"
           >
             <span class="text-sm">{{ s.description }}</span>
-            <kbd class="kbd kbd-sm">{{ s.label }}</kbd>
+            <span class="flex gap-1">
+              <kbd v-for="key in s.keys" :key="key" class="kbd kbd-sm">{{ key }}</kbd>
+            </span>
           </div>
         </div>
       </template>
@@ -32,27 +34,33 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue';
-import { shortcuts, showCheatSheet } from '../composables/useKeyboardShortcuts';
+import { ref, watch } from 'vue';
+import { showCheatSheet } from '../composables/useKeyboardShortcuts';
 
 const dialogRef = ref<HTMLDialogElement | null>(null);
 
-const GROUP_ORDER = ['Navigation', 'App', 'General'] as const;
-
-const groupedShortcuts = computed(() => {
-  const map = new Map<string, typeof shortcuts.value>();
-  for (const g of GROUP_ORDER) map.set(g, []);
-
-  for (const s of shortcuts.value) {
-    const group = s.group ?? 'General';
-    if (!map.has(group)) map.set(group, []);
-    map.get(group)!.push(s);
-  }
-
-  return Array.from(map.entries())
-    .filter(([, items]) => items.length > 0)
-    .map(([name, items]) => ({ name, items }));
-});
+// Every shortcut, also those that only work on another page
+const GROUPS = [
+  {
+    name: 'Anywhere',
+    items: [
+      { keys: ['⌘ K'], description: 'Search conversations, pages and actions' },
+      { keys: ['⌘ 1', '⌘ 2', '⌘ 3', '⌘ 4'], description: 'Overview, Conversations, Analytics, Memory' },
+      { keys: ['⌘ ,'], description: 'Settings' },
+      { keys: ['⌘ ['], description: 'Back' },
+      { keys: ['⌘ B'], description: 'Show or hide the sidebar' },
+      { keys: ['?'], description: 'This list' },
+    ],
+  },
+  {
+    name: 'In a conversation',
+    items: [
+      { keys: ['⌘ F'], description: 'Search in the conversation' },
+      { keys: ['J', 'K'], description: 'Next or previous turn' },
+      { keys: ['E'], description: 'Open or close the selected turn' },
+    ],
+  },
+];
 
 function close() {
   showCheatSheet.value = false;

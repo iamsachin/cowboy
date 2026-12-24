@@ -36,4 +36,5 @@ hljs.registerLanguage('sql', sql);
 const app = createApp(App);
 app.use(router);
 app.use(hljsVuePlugin);
-app.mount('#app');
+// Mounted once the route is known: App.vue checks on mount whether it runs in the menu bar panel.
+router.isReady().finally(() => app.mount('#app'));

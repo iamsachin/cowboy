@@ -8,7 +8,7 @@
   --color-primary: oklch(0.55 0.18 250);
   --color-primary-content: oklch(0.98 0 0);
   --color-success: oklch(0.60 0.18 145);
-  --color-success-content: oklch(0.98 0 0);
+  --color-success-content: oklch(0.15 0.02 145);
 
   /* Heatmap color levels (GitHub-style green progression on dark) */
   --heatmap-0: oklch(0.30 0 0);
@@ -20,7 +20,6 @@
   /* Chart theming: neutral tones that adapt with theme */
   --chart-grid: oklch(0.40 0 0 / 0.3);
   --chart-text: oklch(0.75 0 0);
-  --chart-legend: oklch(0.75 0 0);
 
   /* Chart line colors: vivid sky-blue and purple for dark background */
   --chart-input-border: oklch(0.75 0.15 230);
@@ -29,14 +28,53 @@
   --chart-output-fill: oklch(0.70 0.17 300 / 0.2);
 }
 
+/* Primary is tuned as a button fill; as text on dark it needs to be lighter */
+[data-theme="forest"] .text-primary,
+[data-theme="forest"] .hover\:text-primary:hover {
+  color: oklch(0.70 0.15 250);
+}
+
+[data-theme="emerald"] .text-primary,
+[data-theme="emerald"] .hover\:text-primary:hover {
+  color: oklch(0.47 0.17 250);
+}
+
+/* DaisyUI's 60% is too faint in light mode; same grey as other secondary text */
+.table :where(thead, tfoot),
+.stat-title,
+.stat-desc {
+  color: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+}
+
 /* Light theme (emerald) overrides */
 [data-theme="emerald"] {
   /* Same blue primary, teal secondary and pill shape as the dark theme */
   --color-primary: oklch(0.55 0.18 250);
   --color-primary-content: oklch(0.98 0 0);
-  --color-secondary: oklch(0.55 0.11 168);
   --color-secondary-content: oklch(0.98 0 0);
   --radius-field: 2rem;
+
+  /* Text and status colours keep at least 4.5:1 on every base background */
+  --color-base-content: oklch(0.27 0.032 262);
+  --color-secondary: oklch(0.46 0.10 168);
+  --color-info: oklch(0.45 0.12 240);
+  --color-info-content: oklch(0.99 0 0);
+  --color-success: oklch(0.44 0.12 150);
+  --color-success-content: oklch(0.99 0 0);
+  --color-warning: oklch(0.46 0.10 65);
+  --color-warning-content: oklch(0.99 0 0);
+  --color-error: oklch(0.47 0.18 27);
+  --color-error-content: oklch(0.99 0 0);
+
+  /* Tool icon colours: the -400 shades are made for dark backgrounds */
+  --color-amber-400: oklch(0.50 0.11 70);
+  --color-cyan-400: oklch(0.50 0.09 215);
+  --color-emerald-400: oklch(0.48 0.11 160);
+  --color-orange-400: oklch(0.52 0.15 45);
+  --color-purple-400: oklch(0.48 0.20 305);
+  --color-sky-400: oklch(0.50 0.12 240);
+  --color-teal-400: oklch(0.48 0.09 185);
+  --color-violet-400: oklch(0.48 0.20 292);
 
   /* Heatmap color levels (GitHub-style green progression on light) */
   --heatmap-0: oklch(0.90 0 0);
@@ -46,7 +84,6 @@
   --heatmap-4: oklch(0.46 0.18 145);
   --chart-grid: oklch(0.40 0 0 / 0.15);
   --chart-text: oklch(0.35 0 0);
-  --chart-legend: oklch(0.35 0 0);
 
   /* Chart line colors: darker, saturated for white background contrast */
   --chart-input-border: oklch(0.55 0.18 230);
@@ -147,10 +184,26 @@
 [data-theme="emerald"] .badge-model-gemini  { background-color: oklch(0.85 0.08 250); color: oklch(0.35 0.12 250); }
 [data-theme="emerald"] .badge-model-deepseek { background-color: oklch(0.85 0.08 220); color: oklch(0.35 0.12 220); }
 
+/* Visible keyboard focus everywhere; DaisyUI only covers its own controls */
+:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 2px;
+}
+
+/* Matches of the in-conversation search */
+::highlight(conversation-search) {
+  background-color: oklch(0.85 0.15 90);
+  color: oklch(0.20 0 0);
+}
+::highlight(conversation-search-current) {
+  background-color: oklch(0.70 0.18 50);
+  color: oklch(0.15 0 0);
+}
+
 /* Claude Code badge — Anthropic orange */
 .badge-claude {
   background-color: oklch(0.65 0.17 55);
-  color: oklch(0.98 0 0);
+  color: oklch(0.15 0 0);
 }
 
 /* Model name badges — soft tint with oklch colors */
@@ -168,7 +221,7 @@
 /* Sub-row (child conversation) styling */
 tr.sub-row {
   background-color: oklch(0.25 0 0 / 0.3) !important;
-  color: oklch(0.6 0 0);
+  color: oklch(0.75 0 0);
 }
 tr.sub-row:hover {
   background-color: oklch(0.3 0 0 / 0.4) !important;
@@ -192,7 +245,7 @@ table.table-zebra tbody tr.hover:not(.sub-row):hover td {
 [data-theme="emerald"] .hljs-string,
 [data-theme="emerald"] .hljs-addition { color: oklch(0.45 0.12 145); }
 [data-theme="emerald"] .hljs-comment,
-[data-theme="emerald"] .hljs-quote { color: oklch(0.55 0 0); }
+[data-theme="emerald"] .hljs-quote { color: oklch(0.45 0 0); }
 [data-theme="emerald"] .hljs-number,
 [data-theme="emerald"] .hljs-literal { color: oklch(0.50 0.12 55); }
 [data-theme="emerald"] .hljs-built_in,

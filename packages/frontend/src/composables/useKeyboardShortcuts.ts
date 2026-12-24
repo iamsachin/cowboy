@@ -1,22 +1,15 @@
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import { isEditableElement, type ShortcutHandler } from '../utils/keyboard';
 
 export interface ShortcutRegistration {
   key: string;
   meta?: boolean;
   handler: ShortcutHandler;
-  description: string;
-  label: string;
-  /** Grouping category for cheat sheet display */
-  group?: 'Navigation' | 'App' | 'General';
 }
 
 // Module-level singleton state so multiple components share registrations
 const registry = new Map<string, ShortcutRegistration>();
 const listenerCount = ref(0);
-
-/** Reactive list of registered shortcuts (for cheat sheet) */
-export const shortcuts = computed(() => Array.from(registry.values()));
 
 /** Controls cheat sheet modal visibility */
 export const showCheatSheet = ref(false);
@@ -80,5 +73,5 @@ export function useKeyboardShortcuts() {
     registry.delete(makeKey(key, meta));
   }
 
-  return { register, unregister, shortcuts, showCheatSheet };
+  return { register, unregister, showCheatSheet };
 }

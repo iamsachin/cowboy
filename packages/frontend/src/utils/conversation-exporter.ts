@@ -129,7 +129,7 @@ export function exportAsPlainText(data: ConversationDetailResponse): string {
 /**
  * Show native save dialog and write file.
  */
-export async function downloadFile(content: string, filename: string, _mimeType: string): Promise<void> {
+export async function downloadFile(content: string, filename: string): Promise<void> {
   const ext = filename.split('.').pop() || 'txt';
   const path = await save({
     defaultPath: filename,

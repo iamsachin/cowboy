@@ -1,13 +1,14 @@
 use axum::{
     extract::{Path, Query, State},
-    routing::get,
+    routing::{get, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio_rusqlite::rusqlite::params;
 
 use crate::error::AppError;
+use crate::extractors::local_day_bounds;
 use crate::pricing::{self, CostResult};
 use crate::server::AppState;
 
@@ -17,6 +18,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/analytics/conversations/{id}", get(conversation_detail))
         .route("/api/analytics/conversations", get(conversation_list))
+        .route("/api/conversations/{id}/star", put(star).delete(unstar))
+        .route("/api/conversations/{id}/resume", get(resume_command))
+        .route("/api/hidden-projects", get(hidden_projects))
+        .route("/api/hidden-projects/{project}", put(hide_project).delete(show_project))
 }
 
 // ── Query Params ────────────────────────────────────────────────────
@@ -37,6 +42,8 @@ pub struct ConversationListParams {
     /// `Some("subagent")`: only sub-agent conversations.
     /// `Some("all")`: no filter (both primary and sub-agents, flat).
     pub kind: Option<String>,
+    /// `true`: only starred conversations.
+    pub starred: Option<bool>,
 }
 
 // ── Response Structs ────────────────────────────────────────────────
@@ -58,6 +65,7 @@ pub struct ConversationRow {
     pub savings: Option<f64>,
     pub is_active: bool,
     pub has_compaction: bool,
+    pub starred: bool,
     pub parent_conversation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_title: Option<String>,
@@ -82,6 +90,7 @@ pub struct ChildConversationRow {
     pub savings: Option<f64>,
     pub is_active: bool,
     pub has_compaction: bool,
+    pub starred: bool,
     pub parent_conversation_id: Option<String>,
 }
 
@@ -111,6 +120,7 @@ pub struct SearchConversationRow {
     pub savings: Option<f64>,
     pub is_active: bool,
     pub has_compaction: bool,
+    pub starred: bool,
     pub parent_conversation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_title: Option<String>,
@@ -140,6 +150,8 @@ pub struct ConversationDetailResponse {
     pub token_summary: TokenSummary,
     pub token_usage_by_message: HashMap<String, MessageTokenUsage>,
     pub compaction_events: Vec<CompactionEvent>,
+    /// Cost of each linked sub-agent, by its conversation id
+    pub subagent_costs: HashMap<String, f64>,
 }
 
 #[derive(Serialize)]
@@ -157,6 +169,7 @@ pub struct ConversationInfo {
     pub parent_conversation_id: Option<String>,
     pub parent_title: Option<String>,
     pub is_active: bool,
+    pub starred: bool,
 }
 
 #[derive(Serialize)]
@@ -232,6 +245,7 @@ struct RawConvRow {
     cache_creation_tokens: i64,
     is_active: bool,
     has_compaction: bool,
+    starred: bool,
     parent_conversation_id: Option<String>,
 }
 
@@ -252,12 +266,12 @@ async fn conversation_list(
     Query(params): Query<ConversationListParams>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let from = params.from.unwrap_or_else(|| {
-        (chrono::Utc::now() - chrono::Duration::days(30))
+        (chrono::Local::now() - chrono::Duration::days(30))
             .format("%Y-%m-%d")
             .to_string()
     });
     let to = params.to.unwrap_or_else(|| {
-        chrono::Utc::now().format("%Y-%m-%d").to_string()
+        chrono::Local::now().format("%Y-%m-%d").to_string()
     });
     let page = params.page.unwrap_or(1);
     let limit = params.limit.unwrap_or(20);
@@ -267,8 +281,9 @@ async fn conversation_list(
     let project = params.project;
     let search = params.search;
     let kind = params.kind;
+    let starred_only = params.starred.unwrap_or(false);
 
-    let to_with_time = format!("{}T23:59:59Z", to);
+    let (from, to_with_time) = local_day_bounds(&from, &to);
     let is_cost_sort = sort == "cost";
     let offset = ((page - 1) * limit) as i64;
 
@@ -303,6 +318,11 @@ async fn conversation_list(
             if let Some(ref project_val) = project_c {
                 conditions.push("c.project = ?".to_string());
                 bind_values.push(Box::new(project_val.clone()));
+            } else {
+                conditions.push("(c.project IS NULL OR c.project NOT IN (SELECT project FROM hidden_projects))".to_string());
+            }
+            if starred_only {
+                conditions.push("c.id IN (SELECT conversation_id FROM starred_conversations)".to_string());
             }
 
             // Search filter — LIKE on title/project/model/messages plus FTS on subagent_fts (IMPR-6).
@@ -391,7 +411,8 @@ async fn conversation_list(
                     COALESCE(SUM(tu.cache_creation_tokens), 0) as cache_creation_tokens,
                     CASE WHEN c.status = 'active' THEN 1 ELSE 0 END as is_active,
                     EXISTS (SELECT 1 FROM compaction_events WHERE compaction_events.conversation_id = c.id) as has_compaction,
-                    c.parent_conversation_id
+                    c.parent_conversation_id,
+                    EXISTS (SELECT 1 FROM starred_conversations s WHERE s.conversation_id = c.id) as starred
                 FROM conversations c
                 LEFT JOIN token_usage tu ON tu.conversation_id = c.id
                 WHERE {}
@@ -421,6 +442,7 @@ async fn conversation_list(
                         is_active: row.get::<_, i64>(10)? == 1,
                         has_compaction: row.get::<_, i64>(11)? == 1,
                         parent_conversation_id: row.get(12)?,
+                        starred: row.get(13)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -536,7 +558,8 @@ async fn conversation_list(
                     COALESCE(SUM(tu.cache_creation_tokens), 0) as cache_creation_tokens,
                     CASE WHEN c.status = 'active' THEN 1 ELSE 0 END as is_active,
                     EXISTS (SELECT 1 FROM compaction_events WHERE compaction_events.conversation_id = c.id) as has_compaction,
-                    c.parent_conversation_id
+                    c.parent_conversation_id,
+                    EXISTS (SELECT 1 FROM starred_conversations s WHERE s.conversation_id = c.id) as starred
                 FROM conversations c
                 LEFT JOIN token_usage tu ON tu.conversation_id = c.id
                 WHERE {}
@@ -565,6 +588,7 @@ async fn conversation_list(
                         is_active: row.get::<_, i64>(10)? == 1,
                         has_compaction: row.get::<_, i64>(11)? == 1,
                         parent_conversation_id: row.get(12)?,
+                        starred: row.get(13)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -606,8 +630,9 @@ async fn conversation_list(
         (vec![], vec![])
     };
 
-    // Add child costs to cost map
-    for pm in &child_per_model_tokens {
+    // Add child costs to cost map. With kind=all a child can also be a row of its own, already priced above.
+    let listed: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    for pm in child_per_model_tokens.iter().filter(|pm| !listed.contains(pm.conversation_id.as_str())) {
         if let Some(cr) = pricing::calculate_cost(
             &pm.model,
             pm.input_tokens,
@@ -648,6 +673,7 @@ async fn conversation_list(
             savings: cost_data.map(|c| c.1),
             is_active: raw.is_active,
             has_compaction: raw.has_compaction,
+            starred: raw.starred,
             parent_conversation_id: raw.parent_conversation_id.clone(),
             parent_title: None,
             children,
@@ -671,6 +697,7 @@ async fn conversation_list(
             savings: cost_data.map(|c| c.1),
             is_active: raw.is_active,
             has_compaction: raw.has_compaction,
+            starred: raw.starred,
             parent_conversation_id: raw.parent_conversation_id.clone(),
         }
     };
@@ -736,6 +763,7 @@ async fn conversation_list(
                     savings: base.savings,
                     is_active: base.is_active,
                     has_compaction: base.has_compaction,
+                    starred: base.starred,
                     parent_conversation_id: base.parent_conversation_id,
                     parent_title: base.parent_title,
                     children: base.children,
@@ -1128,6 +1156,28 @@ async fn conversation_detail(
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
 
+            // Cost of the sub-agents this conversation started, at their own models' prices
+            let mut sc_stmt = conn.prepare(
+                "SELECT conversation_id, model, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_creation_tokens), SUM(cache_creation_1h_tokens)
+                 FROM token_usage
+                 WHERE conversation_id IN (SELECT subagent_conversation_id FROM tool_calls WHERE conversation_id = ?)
+                 GROUP BY conversation_id, model"
+            )?;
+            let mut subagent_costs: HashMap<String, f64> = HashMap::new();
+            let mut sc_rows = sc_stmt.query(params![c_id])?;
+            while let Some(r) = sc_rows.next()? {
+                let model: String = r.get(1)?;
+                if let Some(c) = pricing::calculate_cost(&model, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?) {
+                    *subagent_costs.entry(r.get(0)?).or_default() += c.cost;
+                }
+            }
+
+            let starred: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM starred_conversations WHERE conversation_id = ?)",
+                params![c_id],
+                |r| r.get(0),
+            )?;
+
             // 7. First/last message times
             let first_message_at = messages.first().map(|m| m.created_at.clone()).unwrap_or_else(|| c_created_at.clone());
             let last_message_at = messages.last().map(|m| m.created_at.clone()).unwrap_or_else(|| c_updated_at.clone());
@@ -1159,6 +1209,7 @@ async fn conversation_detail(
                     parent_conversation_id: c_parent_id,
                     parent_title,
                     is_active: c_status == "active",
+                    starred,
                 },
                 messages,
                 tool_calls,
@@ -1172,6 +1223,7 @@ async fn conversation_detail(
                 },
                 token_usage_by_message,
                 compaction_events,
+                subagent_costs,
             };
 
             Ok(Some(response))
@@ -1184,9 +1236,117 @@ async fn conversation_detail(
     }
 }
 
+// ── Stars and hidden projects ───────────────────────────────────────
+
+/// Runs one write that takes a single text value, then tells every open window to refresh its lists.
+async fn write_one(state: &AppState, sql: &'static str, value: String) -> Result<Json<serde_json::Value>, AppError> {
+    state.db.call(move |conn| Ok(conn.execute(sql, [value])?)).await?;
+    crate::websocket::broadcast_event(state, "system:full-refresh", None);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn star(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<serde_json::Value>, AppError> {
+    write_one(&state, "INSERT OR IGNORE INTO starred_conversations (conversation_id) VALUES (?1)", id).await
+}
+
+async fn unstar(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<serde_json::Value>, AppError> {
+    write_one(&state, "DELETE FROM starred_conversations WHERE conversation_id = ?1", id).await
+}
+
+async fn hide_project(State(state): State<AppState>, Path(project): Path<String>) -> Result<Json<serde_json::Value>, AppError> {
+    write_one(&state, "INSERT OR IGNORE INTO hidden_projects (project) VALUES (?1)", project).await
+}
+
+async fn show_project(State(state): State<AppState>, Path(project): Path<String>) -> Result<Json<serde_json::Value>, AppError> {
+    write_one(&state, "DELETE FROM hidden_projects WHERE project = ?1", project).await
+}
+
+async fn hidden_projects(State(state): State<AppState>) -> Result<Json<Vec<String>>, AppError> {
+    let projects = state
+        .db
+        .call(|conn| {
+            let mut stmt = conn.prepare("SELECT project FROM hidden_projects ORDER BY project")?;
+            let rows = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+            Ok(rows)
+        })
+        .await?;
+    Ok(Json(projects))
+}
+
+// ── Resume command ──────────────────────────────────────────────────
+
+/// The shell command that continues a conversation in Claude Code. Conversation ids are hashes of
+/// Claude's session id, so the session is found through its log, which `--resume` needs anyway.
+async fn resume_command(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let files: Vec<String> = state
+        .db
+        .call(|conn| {
+            let mut stmt = conn.prepare("SELECT file_path FROM ingested_files")?;
+            let rows = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .await?;
+    let command = tokio::task::spawn_blocking(move || find_resume_command(&files, &id))
+        .await
+        .ok()
+        .flatten();
+    match command {
+        Some(command) => Ok(Json(serde_json::json!({ "command": command }))),
+        None => Err(AppError::NotFound("Claude Code no longer has the log of this conversation".to_string())),
+    }
+}
+
+fn find_resume_command(files: &[String], id: &str) -> Option<String> {
+    use std::io::BufRead;
+    let (path, session) = files.iter().find_map(|f| {
+        let session = std::path::Path::new(f).file_stem()?.to_str()?;
+        (crate::ingestion::id_generator::generate_id(&["claude-code", session]) == id).then_some((f, session))
+    })?;
+    // Claude Code looks for the session under the folder it started in
+    let cwd = std::io::BufReader::new(std::fs::File::open(path).ok()?)
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| {
+            let line: serde_json::Value = serde_json::from_str(&l).ok()?;
+            Some(line.get("cwd")?.as_str()?.to_string())
+        });
+    let resume = format!("claude --resume {}", shell_quote(session));
+    Some(match cwd {
+        Some(dir) => format!("cd {} && {resume}", shell_quote(&dir)),
+        None => resume,
+    })
+}
+
+fn shell_quote(s: &str) -> String {
+    if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_command_uses_the_session_and_its_first_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("abc-123.jsonl");
+        std::fs::write(&log, "{\"type\":\"summary\"}\n{\"cwd\":\"/tmp/it's here\"}\n{\"cwd\":\"/other\"}\n").unwrap();
+        let files = vec![log.to_string_lossy().into_owned()];
+        let id = crate::ingestion::id_generator::generate_id(&["claude-code", "abc-123"]);
+        assert_eq!(
+            find_resume_command(&files, &id).unwrap(),
+            r"cd '/tmp/it'\''s here' && claude --resume abc-123"
+        );
+        assert!(find_resume_command(&files, "other").is_none());
+        std::fs::remove_file(&log).unwrap();
+        assert!(find_resume_command(&files, &id).is_none());
+    }
 
     #[test]
     fn extract_snippet_handles_multibyte_context_boundary() {
@@ -1212,5 +1372,44 @@ mod tests {
     fn extract_snippet_returns_none_when_no_match() {
         let content = "no match here";
         assert!(extract_snippet(content, "xyz", 10).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_sub_agent_listed_on_its_own_is_priced_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let state: AppState = std::sync::Arc::new(crate::server::AppStateInner {
+            db: crate::db::init_database(dir.path().join("test.db")).await.unwrap(),
+            tx: tokio::sync::broadcast::channel(16).0,
+            watcher: tokio::sync::Mutex::new(None),
+            ingestion_status: crate::ingestion::new_shared_status(),
+        });
+        state
+            .db
+            .call(|conn| {
+                for (id, parent, at) in [("main", None, "2026-01-05T12:00:00Z"), ("sub", Some("main"), "2026-01-05T12:01:00Z")] {
+                    conn.execute(
+                        "INSERT INTO conversations (id, agent, created_at, updated_at, parent_conversation_id) VALUES (?1, 'claude-code', '2026-01-05T12:00:00Z', '2026-01-05T12:00:00Z', ?2)",
+                        params![id, parent],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO messages (id, conversation_id, role, created_at) VALUES (?1, ?1, 'assistant', '2026-01-05T12:00:00Z')",
+                        [id],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at) VALUES (?1, ?1, 'claude-opus-5-6', 1000, ?2)",
+                        [id, at],
+                    )?;
+                }
+                Ok::<_, tokio_rusqlite::rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+
+        let query = Query::try_from_uri(&"/?from=2026-01-01&to=2026-01-31&kind=all".parse().unwrap()).unwrap();
+        let Json(list) = conversation_list(State(state), query).await.ok().unwrap();
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0]["cost"].as_f64().unwrap() > 0.0);
+        assert_eq!(rows[0]["cost"], rows[1]["cost"]);
     }
 }

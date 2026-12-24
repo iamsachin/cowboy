@@ -8,14 +8,19 @@
 
       <!-- View: Conversation list -->
       <template v-if="!selectedId">
-        <div class="shrink-0 px-3 pt-3 pb-2 border-b border-base-300">
-          <span class="text-sm font-semibold">Recent Conversations</span>
+        <div class="shrink-0 px-3 pt-3 pb-3 border-b border-base-300 flex justify-between gap-3">
+          <div>
+            <div class="text-xs text-base-content/70">Today</div>
+            <div class="text-lg font-bold">{{ today ? formatCost(today.estimatedCost) : '--' }}</div>
+          </div>
+          <div class="text-right">
+            <div class="text-xs text-base-content/70">5-hour window</div>
+            <div class="text-lg font-bold">{{ windowLeft }}</div>
+          </div>
         </div>
         <div class="flex-1 overflow-y-auto">
-          <div v-if="conversations.length === 0" class="flex flex-col items-center justify-center h-full text-base-content/30">
-            <svg xmlns="http://www.w3.org/2000/svg" class="w-10 h-10 mb-2 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-            </svg>
+          <LoadError v-if="error" class="px-3" what="conversations" @retry="reload" />
+          <div v-else-if="conversations.length === 0 && !loading" class="flex flex-col items-center justify-center h-full text-base-content/70">
             <p class="text-sm">No conversations</p>
           </div>
           <button
@@ -24,11 +29,11 @@
             class="w-full text-left px-3 py-2.5 border-b border-base-300/50 hover:bg-base-200 transition-colors flex items-center gap-2"
             @click="selectedId = conv.id"
           >
-            <span v-if="conv.isActive" class="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0"></span>
-            <span v-else class="inline-block w-2 h-2 rounded-full bg-base-300 shrink-0"></span>
+            <span v-if="conv.isActive" class="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0" role="img" aria-label="Running"></span>
+            <span v-else class="inline-block w-2 h-2 rounded-full bg-base-300 shrink-0" aria-hidden="true"></span>
             <div class="min-w-0 flex-1 overflow-hidden">
               <div class="text-sm truncate">{{ displayTitle(conv.title) }}</div>
-              <div class="text-xs text-base-content/40 truncate">{{ conv.agent }} · {{ formatRelativeDate(conv.date) }}</div>
+              <div class="text-xs text-base-content/70 truncate">{{ conv.project }} · {{ relativeDate(conv.date, now) }}</div>
             </div>
           </button>
         </div>
@@ -37,36 +42,31 @@
       <!-- View: Conversation detail -->
       <template v-else>
         <div class="shrink-0 px-3 pt-3 pb-2 border-b border-base-300 flex items-center gap-2">
-          <button class="btn btn-ghost btn-xs btn-circle" @click="selectedId = null">
-            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-            </svg>
+          <button class="btn btn-ghost btn-xs btn-circle" aria-label="Back to the list" title="Back to the list" @click="selectedId = null">
+            <ArrowLeft class="w-4 h-4" aria-hidden="true" />
           </button>
           <span class="text-sm font-semibold truncate">{{ selectedTitle }}</span>
-          <span v-if="selectedIsActive" class="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0"></span>
+          <span v-if="selectedIsActive" class="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0" role="img" aria-label="Running"></span>
         </div>
         <TrayConversationView :key="selectedId" :conversationId="selectedId!" />
       </template>
 
       <!-- Bottom bar -->
       <div class="shrink-0 px-3 py-2.5 flex items-center gap-2 border-t border-base-300">
-        <button class="btn btn-sm btn-ghost gap-1.5 text-base-content/70 hover:text-base-content" @click="showMainWindow">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7h18M3 12h18m-9 5h9" />
-          </svg>
-          Show App
-        </button>
+        <button class="btn btn-sm btn-primary" @click="openCowboy">Open Cowboy</button>
         <button
           class="btn btn-sm btn-ghost btn-circle tooltip tooltip-top"
-          :class="pinned ? 'text-primary' : 'text-base-content/40'"
+          :class="pinned ? 'text-primary' : 'text-base-content/70'"
           :data-tip="pinned ? 'Unpin panel' : 'Pin panel open'"
+          :aria-label="pinned ? 'Unpin panel' : 'Pin panel open'"
+          :aria-pressed="pinned"
           @click="togglePin"
         >
           <PinOff v-if="pinned" class="w-4 h-4" />
           <Pin v-else class="w-4 h-4" />
         </button>
         <div class="flex-1"></div>
-        <button class="btn btn-sm btn-error btn-outline rounded-lg" @click="quitApp">
+        <button class="btn btn-sm btn-ghost text-base-content/70" @click="quitApp">
           Quit
         </button>
       </div>
@@ -75,122 +75,61 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue';
+import { ref, computed } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { WebviewWindow, getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { useWebSocket } from '../composables/useWebSocket';
-import { cleanTitle } from '../utils/content-sanitizer';
-import { API_BASE } from '../utils/api-base';
-import { Pin, PinOff } from 'lucide-vue-next';
+import { ArrowLeft, Pin, PinOff } from 'lucide-vue-next';
+import LoadError from '../components/LoadError.vue';
 import TrayConversationView from '../components/TrayConversationView.vue';
-import type { ConversationRow } from '../types';
+import { useLiveFetch } from '../composables/useLiveFetch';
+import { useUsageWindow, WINDOW_MS } from '../composables/useUsageWindow';
+import type { ConversationListResponse, OverviewStats } from '../types';
+import { cleanTitle } from '../utils/content-sanitizer';
+import { formatSpan, localDay, relativeDate } from '../utils/dates';
+import { formatCost } from '../utils/format-tokens';
 
-// --- State ---
-const conversations = ref<ConversationRow[]>([]);
 const selectedId = ref<string | null>(null);
 const pinned = ref(false);
 
-let fetchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+const { data, error, loading, reload } = useLiveFetch<ConversationListResponse>(
+  () => '/api/analytics/conversations?from=2020-01-01&limit=10&sort=updated&order=desc',
+);
+const conversations = computed(() => data.value?.rows ?? []);
 
-// --- Fetch last 10 primary conversations ---
-async function fetchConversations() {
-  try {
-    const res = await fetch(
-      `${API_BASE}/api/analytics/conversations?from=2020-01-01&to=2099-12-31&limit=10&sort=updated&order=desc`
-    );
-    if (!res.ok) return;
-    const data = await res.json();
-    const rows: ConversationRow[] = data.rows ?? [];
-    // Filter to primary conversations only (no sub-agents)
-    conversations.value = rows.filter((r) => !r.parentConversationId);
-  } catch {
-    // Silently fail
-  }
-}
+const { usage, now } = useUsageWindow();
+const day = computed(() => localDay(new Date(now.value)));
+const { data: today } = useLiveFetch<OverviewStats>(() => `/api/analytics/overview?from=${day.value}&to=${day.value}`);
 
-function debouncedFetch() {
-  if (fetchDebounceTimer) clearTimeout(fetchDebounceTimer);
-  fetchDebounceTimer = setTimeout(fetchConversations, 500);
-}
-
-// --- WebSocket subscriptions (conversation list only — detail handled by TrayConversationView) ---
-const { on } = useWebSocket();
-
-on('conversation:created', () => { debouncedFetch(); });
-on('conversation:changed', () => { debouncedFetch(); });
-on('system:full-refresh', () => { fetchConversations(); });
+const windowLeft = computed(() => {
+  if (!usage.value) return '--';
+  if (!usage.value.current) return 'Not started';
+  const left = Date.parse(usage.value.current.start) + WINDOW_MS - now.value;
+  return left > 0 ? `${formatSpan(left)} left` : 'Ended';
+});
 
 // --- Make window background transparent ---
 document.documentElement.style.background = 'transparent';
 document.body.style.background = 'transparent';
 
-// --- Pin toggle (syncs to Rust for auto-hide on blur) ---
-async function togglePin() {
-  pinned.value = !pinned.value;
-  try {
-    await invoke('set_tray_pinned', { pinned: pinned.value });
-  } catch {
-    // ignore
-  }
-}
+const selected = computed(() => conversations.value.find((c) => c.id === selectedId.value));
+const selectedTitle = computed(() => displayTitle(selected.value?.title ?? null));
+const selectedIsActive = computed(() => selected.value?.isActive ?? false);
 
-// --- Initial load ---
-fetchConversations();
-
-// --- Computed ---
-const selectedTitle = computed(() => {
-  const conv = conversations.value.find((c) => c.id === selectedId.value);
-  return displayTitle(conv?.title ?? null);
-});
-
-const selectedIsActive = computed(() => {
-  const conv = conversations.value.find((c) => c.id === selectedId.value);
-  return conv?.isActive ?? false;
-});
-
-// --- Helpers ---
 function displayTitle(title: string | null): string {
-  const cleaned = cleanTitle(title || '');
-  return cleaned || 'Untitled';
+  return cleanTitle(title || '') || 'Untitled';
 }
 
-function formatRelativeDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 1) return 'just now';
-  if (diffMins < 60) return `${diffMins}m ago`;
-  const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return date.toLocaleDateString();
+// Syncs to Rust, which hides the panel when it loses focus
+function togglePin() {
+  pinned.value = !pinned.value;
+  invoke('set_tray_pinned', { pinned: pinned.value });
 }
 
-async function showMainWindow() {
-  try {
-    const panel = getCurrentWebviewWindow();
-    await panel.hide();
-    const main = await WebviewWindow.getByLabel('main');
-    if (main) {
-      await main.show();
-      await main.setFocus();
-    }
-  } catch {
-    // Fallback: ignore
-  }
+/** Opens the main window, on the conversation that is open here. */
+function openCowboy() {
+  invoke('show_main_window', { path: selectedId.value ? `/conversations/${selectedId.value}` : null });
 }
 
-async function quitApp() {
-  try {
-    await invoke('quit_app');
-  } catch {
-    // Fallback
-  }
+function quitApp() {
+  invoke('quit_app');
 }
-
-onUnmounted(() => {
-  if (fetchDebounceTimer) clearTimeout(fetchDebounceTimer);
-});
 </script>

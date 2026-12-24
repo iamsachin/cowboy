@@ -141,6 +141,9 @@ async fn update_agent(
 ) -> Result<Json<SettingsResponse>, AppError> {
     let claude_path = expand_tilde(&body.claude_code_path);
     let claude_enabled = body.claude_code_enabled;
+    if claude_enabled && !std::path::Path::new(&claude_path).is_dir() {
+        return Err(AppError::BadRequest("This folder doesn't exist".into()));
+    }
 
     let settings = state
         .db

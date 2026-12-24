@@ -7,6 +7,7 @@
         :key="p.value"
         class="join-item btn btn-sm"
         :class="!isCustom && preset === p.value ? 'btn-primary' : 'btn-ghost'"
+        :aria-pressed="!isCustom && preset === p.value"
         @click="setPreset(p.value)"
       >
         {{ p.label }}
@@ -29,28 +30,27 @@
 
     <!-- Clear custom range indicator -->
     <div v-if="isCustom" class="flex items-center gap-1">
-      <span class="badge badge-sm badge-primary">
-        {{ customFrom }} - {{ customTo }}
-      </span>
       <button
-        class="btn btn-ghost btn-xs btn-circle"
-        @click="setPreset('30d')"
-        title="Clear custom range"
+        class="btn btn-xs btn-primary"
+        :aria-label="`${rangeLabel}, clear`"
+        @click="setPreset(preset)"
       >
-        <X class="w-3 h-3" />
+        {{ rangeLabel }}
+        <X class="w-3 h-3" aria-hidden="true" />
       </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { VueDatePicker } from '@vuepic/vue-datepicker';
 import '@vuepic/vue-datepicker/dist/main.css';
 import { X } from 'lucide-vue-next';
 import { useDateRange } from '../composables/useDateRange';
 import type { Preset } from '../composables/useDateRange';
 import { useTheme } from '../composables/useTheme';
+import { formatDay, formatDayRange, localDay } from '../utils/dates';
 
 const { preset, customFrom, customTo, isCustom, setPreset, setCustomRange } = useDateRange();
 
@@ -62,6 +62,13 @@ const presets: { value: Preset; label: string }[] = [
   { value: '30d', label: '30d' },
   { value: 'all', label: 'All time' },
 ];
+
+const rangeLabel = computed(() => {
+  if (!customFrom.value || !customTo.value) return '';
+  return customFrom.value === customTo.value
+    ? `Showing ${formatDay(customFrom.value)} only`
+    : formatDayRange(customFrom.value, customTo.value);
+});
 
 const pickerRange = ref<Date[] | null>(null);
 
@@ -80,9 +87,7 @@ watch(
 
 function onPickerChange(dates: Date[] | null) {
   if (dates && dates.length === 2 && dates[0] && dates[1]) {
-    const from = dates[0].toISOString().slice(0, 10);
-    const to = dates[1].toISOString().slice(0, 10);
-    setCustomRange(from, to);
+    setCustomRange(localDay(dates[0]), localDay(dates[1]));
   }
 }
 </script>

@@ -1,6 +1,6 @@
 <template>
   <div v-show="data.length === 0" class="flex justify-center items-center h-full">
-    <span class="text-base-content/50 text-sm">No data</span>
+    <span class="text-base-content/70 text-sm">No data</span>
   </div>
   <div v-show="data.length > 0" class="h-full">
     <Line :data="chartData" :options="chartOptions" />
@@ -97,7 +97,7 @@ const chartOptions = computed(() => {
     },
     plugins: {
       legend: {
-        labels: { color: themeColors.legendText, boxWidth: 10, font: { size: 10 }, usePointStyle: true, pointStyle: 'circle' },
+        labels: { color: themeColors.text, boxWidth: 10, font: { size: 10 }, usePointStyle: true, pointStyle: 'circle' },
       },
       tooltip: {
         usePointStyle: true,

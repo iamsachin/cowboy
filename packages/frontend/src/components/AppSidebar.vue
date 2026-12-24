@@ -9,7 +9,7 @@
         <img src="/cowboy-icon.png" alt="Cowboy" class="w-8 h-8 rounded-lg" />
         <div class="flex flex-col">
           <span class="text-sm font-bold text-primary tracking-tight leading-tight">Cowboy</span>
-          <span class="text-[10px] text-base-content/50 font-normal italic leading-tight">Taming wild agents daily</span>
+          <span class="text-[10px] text-base-content/70 font-normal italic leading-tight">Taming wild agents daily</span>
         </div>
       </div>
       <img v-if="collapsed" src="/cowboy-icon.png" alt="Cowboy" class="w-8 h-8 rounded-lg" />
@@ -23,53 +23,26 @@
     </div>
 
     <!-- Navigation -->
-    <ul class="menu menu-sm gap-1 pt-2" :class="collapsed ? 'px-0 items-center w-full' : 'px-2'">
+    <ul class="menu menu-sm gap-1 pt-2 shrink-0" :class="collapsed ? 'px-0 items-center w-full' : 'px-2'">
       <li v-for="item in navItems" :key="item.path">
         <router-link
-          :to="item.disabled ? '' : item.path"
+          :to="item.path"
           class="flex items-center gap-3"
-          :class="[
-            collapsed ? 'justify-center' : '',
-            item.disabled ? 'opacity-40 pointer-events-none' : '',
-          ]"
-          :aria-disabled="item.disabled"
+          :class="{ 'justify-center': collapsed, 'menu-active': isCurrent(item.path) }"
+          :aria-current="isCurrent(item.path) ? 'page' : undefined"
+          :aria-label="collapsed ? item.label : undefined"
+          :title="collapsed ? item.label : undefined"
         >
-          <component :is="item.icon" class="w-5 h-5 shrink-0" />
+          <component :is="item.icon" class="w-5 h-5 shrink-0" aria-hidden="true" />
           <span v-if="!collapsed" class="flex-1">{{ item.label }}</span>
-          <span
-            v-if="!collapsed && item.disabled"
-            class="badge badge-xs badge-ghost ml-auto"
-          >
-            Soon
-          </span>
         </router-link>
       </li>
     </ul>
 
-    <!-- Quick Stats Strip -->
-    <div v-if="!collapsed && overview" class="px-4 py-3 border-t border-base-300">
-      <div class="text-xs text-base-content/60 font-medium mb-2">Quick Stats</div>
-      <div class="space-y-1.5">
-        <div class="flex justify-between text-xs">
-          <span class="text-base-content/50">Conversations</span>
-          <span class="font-medium text-base-content/80">{{ overview.conversationCount.toLocaleString() }}</span>
-        </div>
-        <div class="flex justify-between text-xs">
-          <span class="text-base-content/50">Tokens</span>
-          <span class="font-medium text-base-content/80">{{ formatTokens(overview.totalTokens) }}</span>
-        </div>
-        <div class="flex justify-between text-xs">
-          <span class="text-base-content/50">Est. Cost</span>
-          <span class="font-medium text-base-content/80">${{ overview.estimatedCost.toFixed(2) }}</span>
-        </div>
-      </div>
-    </div>
+    <ActiveConversations :collapsed="collapsed" class="min-h-0 overflow-y-auto" />
 
     <!-- Spacer -->
     <div class="flex-1"></div>
-
-    <!-- Active Conversations -->
-    <ActiveConversations :collapsed="collapsed" />
 
     <!-- Live Token Rate -->
     <div class="border-t border-base-300">
@@ -79,18 +52,18 @@
     <!-- Connection Status + Theme Toggle Footer -->
     <div class="border-t border-base-300 flex items-center" :class="collapsed ? 'flex-col gap-1 py-1' : ''">
       <ConnectionStatus :collapsed="collapsed" :class="collapsed ? '' : 'flex-1'" />
-      <ThemeToggle :collapsed="collapsed" :class="collapsed ? '' : 'pr-2'" />
+      <ThemeToggle :vertical="collapsed" :class="collapsed ? '' : 'mr-3'" />
     </div>
   </aside>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import ConnectionStatus from './ConnectionStatus.vue';
 import LiveTokenPill from './LiveTokenPill.vue';
 import ThemeToggle from './ThemeToggle.vue';
 import ActiveConversations from './ActiveConversations.vue';
-import { useAnalytics } from '../composables/useAnalytics';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -107,21 +80,15 @@ watch(collapsed, (val) => {
   localStorage.setItem('sidebar-collapsed', String(val));
 });
 
+const route = useRoute();
+const isCurrent = (path: string) => route.path === path || route.path.startsWith(`${path}/`);
+
 const navItems = [
-  { path: '/overview', label: 'Overview', icon: LayoutDashboard, disabled: false },
-  { path: '/conversations', label: 'Conversations', icon: MessageSquare, disabled: false },
-  { path: '/analytics', label: 'Analytics', icon: BarChart3, disabled: false },
-  { path: '/memory', label: 'Memory', icon: Brain, disabled: false },
-  { path: '/settings', label: 'Settings', icon: Settings, disabled: false },
+  { path: '/overview', label: 'Overview', icon: LayoutDashboard },
+  { path: '/conversations', label: 'Conversations', icon: MessageSquare },
+  { path: '/analytics', label: 'Analytics', icon: BarChart3 },
+  { path: '/memory', label: 'Memory', icon: Brain },
+  { path: '/settings', label: 'Settings', icon: Settings },
 ];
-
-// Quick Stats
-const { overview } = useAnalytics();
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K';
-  return n.toString();
-}
 
 </script>

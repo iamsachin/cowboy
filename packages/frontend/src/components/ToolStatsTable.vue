@@ -1,106 +1,110 @@
 <template>
-  <div>
-    <div v-if="loading" class="flex justify-center items-center h-48">
-      <span class="loading loading-spinner loading-md"></span>
-    </div>
-    <div v-else-if="!data || data.length === 0" class="flex justify-center items-center h-48">
-      <span class="text-base-content/50 text-sm">No data</span>
-    </div>
-    <div v-else class="overflow-x-auto">
-      <table class="table table-zebra table-sm">
+  <LoadError v-if="error" what="tools" @retry="$emit('retry')" />
+  <div v-else-if="loading || !data" class="flex justify-center items-center h-48">
+    <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
+  </div>
+  <p v-else-if="data.length === 0" class="py-12 text-center text-base-content/70 text-sm">No tool calls in this period</p>
+  <div v-else>
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
         <thead>
           <tr>
-            <th
-              v-for="col in columns"
-              :key="col.key"
-              class="cursor-pointer select-none whitespace-nowrap hover:text-primary"
-              @click="toggleSort(col.key)"
-            >
-              <div class="flex items-center gap-1">
-                {{ col.label }}
-                <span v-if="sortBy === col.key" class="text-xs">
-                  {{ sortOrder === 'asc' ? '&#9650;' : '&#9660;' }}
-                </span>
-              </div>
-            </th>
+            <SortHeader label="Tool" :active="sortBy === 'name'" :order="sortOrder" @sort="toggleSort('name')" />
+            <SortHeader label="Calls" :active="sortBy === 'total'" :order="sortOrder" @sort="toggleSort('total')" />
+            <SortHeader label="Failed" right :active="sortBy === 'failure'" :order="sortOrder" @sort="toggleSort('failure')" />
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in sortedData" :key="row.name">
-            <td class="font-mono text-sm break-all">{{ row.name }}</td>
-            <td>{{ row.total }}</td>
-            <td>{{ formatSuccessRate(row) }}</td>
+          <tr v-for="row in visibleRows" :key="row.key">
+            <td class="w-64 max-w-64" :class="{ 'pl-9': row.child }">
+              <button
+                v-if="row.tool.tools.length > 0"
+                class="flex items-center gap-1 min-h-6 cursor-pointer max-w-full"
+                :aria-expanded="open.has(row.tool.name)"
+                @click="toggleGroup(row.tool.name)"
+              >
+                <ChevronRight class="w-3.5 h-3.5 shrink-0 transition-transform" :class="{ 'rotate-90': open.has(row.tool.name) }" aria-hidden="true" />
+                <span class="truncate">{{ row.tool.name }}</span>
+                <span class="shrink-0 text-xs text-base-content/70">{{ row.tool.tools.length }} tool{{ row.tool.tools.length === 1 ? '' : 's' }}</span>
+              </button>
+              <span v-else class="block truncate" :class="{ 'pl-[1.125rem]': !row.child }" :title="row.tool.name">{{ row.tool.name }}</span>
+            </td>
+            <td>
+              <div class="flex items-center gap-3">
+                <span class="w-14 text-right tabular-nums">{{ row.tool.total.toLocaleString('en-US') }}</span>
+                <div class="flex-1 min-w-24" aria-hidden="true">
+                  <div class="h-2 rounded-full bg-primary" :style="{ width: `max(2px, ${(row.tool.total / largest) * 100}%)` }"></div>
+                </div>
+              </div>
+            </td>
+            <td class="text-right tabular-nums whitespace-nowrap">
+              <span v-if="row.tool.failure > 0" class="text-error">{{ row.tool.failure.toLocaleString('en-US') }} ({{ failedShare(row.tool) }})</span>
+              <span v-else class="text-base-content/70">0</span>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <button v-if="groups.length > TOP" class="btn btn-sm btn-ghost mt-2" :aria-expanded="showAll" @click="showAll = !showAll">
+      {{ showAll ? `Show the top ${TOP}` : `Show all ${groups.length} tools` }}
+    </button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import { ChevronRight } from 'lucide-vue-next';
 import type { ToolStatsRow } from '../types';
+import { groupTools, type ToolGroup } from '../utils/tool-groups';
+import LoadError from './LoadError.vue';
+import SortHeader from './SortHeader.vue';
 
 const props = defineProps<{
-  data: ToolStatsRow[];
+  data: ToolStatsRow[] | null;
   loading: boolean;
+  error: string | null;
 }>();
+defineEmits<{ retry: [] }>();
 
-const columns = [
-  { key: 'name', label: 'Tool Name' },
-  { key: 'total', label: 'Calls' },
-  { key: 'successRate', label: 'Success Rate' },
-];
+const TOP = 10;
+type SortKey = 'name' | 'total' | 'failure';
 
-const sortBy = ref<string>('total');
+const showAll = ref(false);
+const open = reactive(new Set<string>());
+const sortBy = ref<SortKey>('total');
 const sortOrder = ref<'asc' | 'desc'>('desc');
 
-function toggleSort(key: string) {
+function toggleSort(key: SortKey) {
   if (sortBy.value === key) {
     sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc';
   } else {
     sortBy.value = key;
-    sortOrder.value = 'desc';
+    sortOrder.value = key === 'name' ? 'asc' : 'desc';
   }
 }
 
-function getSuccessRate(row: ToolStatsRow): number {
-  const denominator = row.total - (row.unknown ?? 0) - (row.rejected ?? 0);
-  if (denominator === 0) return 0;
-  return (row.success / denominator) * 100;
+function toggleGroup(name: string) {
+  if (!open.delete(name)) open.add(name);
 }
 
-const sortedData = computed(() => {
-  const arr = [...props.data];
-  const dir = sortOrder.value === 'asc' ? 1 : -1;
+const groups = computed(() => groupTools(props.data ?? []));
+const largest = computed(() => Math.max(1, ...groups.value.map((g) => g.total)));
+
+const visibleRows = computed(() => {
   const key = sortBy.value;
-
-  arr.sort((a, b) => {
-    let va: number | string;
-    let vb: number | string;
-
-    if (key === 'successRate') {
-      va = getSuccessRate(a);
-      vb = getSuccessRate(b);
-    } else if (key === 'name') {
-      va = a.name.toLowerCase();
-      vb = b.name.toLowerCase();
-    } else {
-      va = (a as unknown as Record<string, number>)[key] ?? 0;
-      vb = (b as unknown as Record<string, number>)[key] ?? 0;
-    }
-
-    if (va < vb) return -1 * dir;
-    if (va > vb) return 1 * dir;
-    return 0;
-  });
-
-  return arr;
+  const dir = sortOrder.value === 'asc' ? 1 : -1;
+  // The ten most used, then sorted as asked
+  const byUse = [...groups.value].sort((a, b) => b.total - a.total);
+  const shown = (showAll.value ? byUse : byUse.slice(0, TOP)).sort((a, b) =>
+    dir * (key === 'name' ? a.name.localeCompare(b.name) : a[key] - b[key]));
+  return shown.flatMap((tool) => [
+    { key: tool.name, tool, child: false },
+    ...(open.has(tool.name) ? tool.tools.map((t) => ({ key: `${tool.name}/${t.name}`, tool: t, child: true })) : []),
+  ]);
 });
 
-function formatSuccessRate(row: ToolStatsRow): string {
-  if (row.total === 0) return 'N/A';
-  return `${getSuccessRate(row).toFixed(1)}%`;
+function failedShare(tool: ToolGroup): string {
+  const pct = (tool.failure / tool.total) * 100;
+  return pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
-
 </script>

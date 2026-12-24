@@ -1,29 +1,24 @@
 <template>
   <div>
-    <div v-if="loading" class="flex justify-center items-center h-48">
-      <span class="loading loading-spinner loading-md"></span>
+    <LoadError v-if="error" what="projects" @retry="$emit('retry')" />
+    <div v-else-if="loading || !data" class="flex justify-center items-center h-48">
+      <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
     </div>
-    <div v-else-if="!data || data.length === 0" class="flex justify-center items-center h-48">
-      <span class="text-base-content/50 text-sm">No data</span>
-    </div>
+    <p v-else-if="data.length === 0" class="py-12 text-center text-base-content/70 text-sm">No projects in this period</p>
     <div v-else class="overflow-x-auto">
       <table class="table table-sm">
         <thead>
           <tr>
-            <th class="w-8"></th>
-            <th
+            <th class="w-8"><span class="sr-only">Details</span></th>
+            <SortHeader
               v-for="col in columns"
               :key="col.key"
-              class="cursor-pointer select-none hover:text-primary"
-              @click="toggleSort(col.key)"
-            >
-              <div class="flex items-center gap-1">
-                {{ col.label }}
-                <span v-if="sortBy === col.key" class="text-xs">
-                  {{ sortOrder === 'asc' ? '&#9650;' : '&#9660;' }}
-                </span>
-              </div>
-            </th>
+              :label="col.label"
+              :right="col.right"
+              :active="sortBy === col.key"
+              :order="sortOrder"
+              @sort="toggleSort(col.key)"
+            />
           </tr>
         </thead>
         <tbody>
@@ -34,16 +29,24 @@
               @click="toggleExpand(row.project)"
             >
               <td>
-                <ChevronRight
-                  class="w-4 h-4 transition-transform"
-                  :class="expanded.has(row.project) ? 'rotate-90' : ''"
-                />
+                <button
+                  class="btn btn-ghost btn-xs btn-square"
+                  :aria-expanded="expanded.has(row.project)"
+                  :aria-label="`Details of ${row.project}`"
+                  @click.stop="toggleExpand(row.project)"
+                >
+                  <ChevronRight
+                    class="w-4 h-4 transition-transform"
+                    :class="expanded.has(row.project) ? 'rotate-90' : ''"
+                    aria-hidden="true"
+                  />
+                </button>
               </td>
-              <td class="font-medium">{{ row.project }}</td>
-              <td>{{ row.conversationCount }}</td>
-              <td>{{ formatTokens(row.totalTokens) }}</td>
-              <td>{{ formatCost(row.totalCost) }}</td>
-              <td>{{ formatRelativeDate(row.lastActive) }}</td>
+              <td class="font-medium"><ProjectLink :name="row.project" /></td>
+              <td class="text-right tabular-nums">{{ row.conversationCount.toLocaleString('en-US') }}</td>
+              <td class="text-right tabular-nums" :title="`${row.totalTokens.toLocaleString('en-US')} tokens`">{{ formatTokenCount(row.totalTokens) }}</td>
+              <td class="text-right tabular-nums">{{ formatCost(row.totalCost) }}</td>
+              <td class="text-right whitespace-nowrap">{{ relativeDate(row.lastActive) }}</td>
             </tr>
             <!-- Expanded detail row -->
             <tr v-if="expanded.has(row.project)">
@@ -53,32 +56,32 @@
                   <div class="lg:col-span-4 grid grid-cols-2 md:grid-cols-4 gap-3">
                     <KpiCard
                       title="Input Tokens"
-                      :value="formatTokens(row.totalInput)"
+                      :value="formatTokenCount(row.totalInput)"
                       description="Total input tokens"
                       :icon="ArrowDownRight"
                     />
                     <KpiCard
                       title="Output Tokens"
-                      :value="formatTokens(row.totalOutput)"
+                      :value="formatTokenCount(row.totalOutput)"
                       description="Total output tokens"
                       :icon="ArrowUpRight"
                     />
                     <KpiCard
                       title="Cache Read"
-                      :value="formatTokens(row.totalCacheRead)"
+                      :value="formatTokenCount(row.totalCacheRead)"
                       description="Cache read tokens"
                       :icon="Database"
                     />
                     <KpiCard
                       title="Cache Creation"
-                      :value="formatTokens(row.totalCacheCreation)"
+                      :value="formatTokenCount(row.totalCacheCreation)"
                       description="Cache creation tokens"
                       :icon="HardDrive"
                     />
                   </div>
                   <!-- Model distribution (1 col) -->
                   <div class="lg:col-span-1">
-                    <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-2">
+                    <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/70 mb-2">
                       Models
                     </h3>
                     <div v-if="row.topModels && row.topModels.length > 0" class="flex flex-wrap gap-1">
@@ -90,7 +93,7 @@
                         {{ m.model }} ({{ m.count }})
                       </span>
                     </div>
-                    <span v-else class="text-sm text-base-content/50">No model data</span>
+                    <span v-else class="text-sm text-base-content/70">No model data</span>
                   </div>
                 </div>
               </td>
@@ -113,19 +116,25 @@ import {
   Database,
   HardDrive,
 } from 'lucide-vue-next';
-import { formatCost } from '../utils/format-tokens';
+import LoadError from './LoadError.vue';
+import ProjectLink from './ProjectLink.vue';
+import SortHeader from './SortHeader.vue';
+import { relativeDate } from '../utils/dates';
+import { formatCost, formatTokenCount } from '../utils/format-tokens';
 
 const props = defineProps<{
-  data: ProjectStatsRow[];
+  data: ProjectStatsRow[] | null;
   loading: boolean;
+  error: string | null;
 }>();
+defineEmits<{ retry: [] }>();
 
-const columns = [
+const columns: { key: string; label: string; right?: boolean }[] = [
   { key: 'project', label: 'Project' },
-  { key: 'conversationCount', label: 'Conversations' },
-  { key: 'totalTokens', label: 'Total Tokens' },
-  { key: 'totalCost', label: 'Cost' },
-  { key: 'lastActive', label: 'Last Active' },
+  { key: 'conversationCount', label: 'Conversations', right: true },
+  { key: 'totalTokens', label: 'Total Tokens', right: true },
+  { key: 'totalCost', label: 'Cost', right: true },
+  { key: 'lastActive', label: 'Last Active', right: true },
 ];
 
 const expanded = ref<Set<string>>(new Set());
@@ -152,7 +161,7 @@ function toggleSort(key: string) {
 }
 
 const sortedData = computed(() => {
-  const arr = [...props.data];
+  const arr = [...(props.data ?? [])];
   const dir = sortOrder.value === 'asc' ? 1 : -1;
   const key = sortBy.value;
 
@@ -179,23 +188,4 @@ const sortedData = computed(() => {
   return arr;
 });
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
-function formatRelativeDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return 'Today';
-  if (diffDays === 1) return 'Yesterday';
-  if (diffDays < 7) return `${diffDays}d ago`;
-  if (diffDays < 30) return `${Math.floor(diffDays / 7)}w ago`;
-  if (diffDays < 365) return `${Math.floor(diffDays / 30)}mo ago`;
-  return `${Math.floor(diffDays / 365)}y ago`;
-}
 </script>

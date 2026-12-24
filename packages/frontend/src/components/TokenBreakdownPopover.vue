@@ -1,6 +1,9 @@
 <template>
   <span
     ref="triggerRef"
+    tabindex="0"
+    @focus="showPopover"
+    @blur="startHideTimer"
     @mouseenter="showPopover"
     @mouseleave="startHideTimer"
   >
@@ -17,27 +20,27 @@
     >
       <div class="space-y-1">
         <div class="flex justify-between gap-4">
-          <span class="text-base-content/50">Input tokens</span>
-          <span>{{ formatTokenCount(inputTokens) }} <span class="text-base-content/40">({{ pct(inputTokens) }})</span></span>
+          <span class="text-base-content/70">Input tokens</span>
+          <span>{{ formatTokenCount(inputTokens) }} <span class="text-base-content/70">({{ pct(inputTokens) }})</span></span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-base-content/50">Cache read</span>
-          <span>{{ formatTokenCount(cacheReadTokens) }} <span class="text-base-content/40">({{ pct(cacheReadTokens) }})</span></span>
+          <span class="text-base-content/70">Cache read</span>
+          <span>{{ formatTokenCount(cacheReadTokens) }} <span class="text-base-content/70">({{ pct(cacheReadTokens) }})</span></span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-base-content/50">Cache write</span>
-          <span>{{ formatTokenCount(cacheCreationTokens) }} <span class="text-base-content/40">({{ pct(cacheCreationTokens) }})</span></span>
+          <span class="text-base-content/70">Cache write</span>
+          <span>{{ formatTokenCount(cacheCreationTokens) }} <span class="text-base-content/70">({{ pct(cacheCreationTokens) }})</span></span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-base-content/50">Output tokens</span>
-          <span>{{ formatTokenCount(outputTokens) }} <span class="text-base-content/40">({{ pct(outputTokens) }})</span></span>
+          <span class="text-base-content/70">Output tokens</span>
+          <span>{{ formatTokenCount(outputTokens) }} <span class="text-base-content/70">({{ pct(outputTokens) }})</span></span>
         </div>
         <div class="border-t border-base-content/10 my-1"></div>
         <div class="flex justify-between gap-4 font-medium">
           <span>Total</span>
           <span>{{ formatTokenCount(total) }}</span>
         </div>
-        <div v-if="contextTokens > 0" class="flex justify-between gap-4 text-base-content/50">
+        <div v-if="contextTokens > 0" class="flex justify-between gap-4 text-base-content/70">
           <span>Context window</span>
           <span>{{ formatTokenCount(contextTokens) }}</span>
         </div>

@@ -47,7 +47,7 @@ describe('useCommandPalette', () => {
   it('returns all 5 pages and conversations when query is empty', async () => {
     const result = await freshPalette();
     await result.open();
-    await nextTick();
+    await vi.waitFor(() => expect(result.filteredConversations.value.length).toBe(5));
 
     expect(result.filteredPages.value.length).toBe(5);
     expect(result.filteredConversations.value.length).toBeLessThanOrEqual(10);
@@ -67,33 +67,38 @@ describe('useCommandPalette', () => {
     expect(pageNames.length).toBeLessThan(5);
   });
 
-  it('returns empty conversations for nonexistent query', async () => {
+  it('searches every conversation on the server and drops results of an earlier query', async () => {
     const result = await freshPalette();
     await result.open();
-    await nextTick();
+    await vi.waitFor(() => expect(result.filteredConversations.value.length).toBe(5));
 
-    result.query.value = 'xyznonexistent';
+    result.query.value = 'login';
     await nextTick();
-
-    expect(result.filteredConversations.value.length).toBe(0);
+    expect(result.filteredConversations.value).toEqual([]); // Enter must not open an old result
+    await vi.waitFor(() => expect(result.filteredConversations.value.length).toBe(5));
+    const url = String((globalThis.fetch as any).mock.lastCall[0]);
+    expect(url).toContain('search=login');
+    expect(url).toContain('from=2020-01-01');
+    expect(url).toContain('kind=all');
   });
 
-  it('limits conversation results to 10 max', async () => {
-    const manyConvos = Array.from({ length: 15 }, (_, i) => ({
-      id: `c${i}`, date: new Date().toISOString(), agent: 'claude', title: `Conversation ${i}`,
-      project: 'proj', model: 'claude-3', inputTokens: 10, outputTokens: 20,
-      cacheReadTokens: 0, cacheCreationTokens: 0, cost: 0.01, savings: 0,
-    }));
-    (globalThis.fetch as any).mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ rows: manyConvos, total: 15, page: 1, limit: 100 }),
-    });
-
+  it('reports a failed search', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false });
     const result = await freshPalette();
     await result.open();
-    await nextTick();
+    await vi.waitFor(() => expect(result.searchFailed.value).toBe(true));
+  });
 
-    expect(result.filteredConversations.value.length).toBeLessThanOrEqual(10);
+  it('runs an action', async () => {
+    const result = await freshPalette();
+    await result.open();
+    result.query.value = 'keyboard';
+    await nextTick();
+    expect(result.allResults.value.map((r) => r.type)).toEqual(['action']);
+    result.select();
+    const { showCheatSheet } = await import('../../src/composables/useKeyboardShortcuts');
+    expect(showCheatSheet.value).toBe(true);
+    expect(result.isOpen.value).toBe(false);
   });
 
   it('resets highlightedIndex to 0 on query change', async () => {
@@ -133,28 +138,6 @@ describe('useCommandPalette', () => {
     expect(result.highlightedIndex.value).toBe(total - 1);
   });
 
-  it('relativeDate returns correct relative strings', async () => {
-    const result = await freshPalette();
-
-    const fiveMinAgo = new Date(Date.now() - 5 * 60_000).toISOString();
-    expect(result.relativeDate(fiveMinAgo)).toBe('5m ago');
-
-    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
-    expect(result.relativeDate(twoHoursAgo)).toBe('2h ago');
-
-    const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString();
-    expect(result.relativeDate(threeDaysAgo)).toBe('3d ago');
-  });
-
-  it('relativeDate returns formatted date for > 7 days', async () => {
-    const result = await freshPalette();
-
-    const oldDate = new Date(Date.now() - 10 * 86_400_000).toISOString();
-    const formatted = result.relativeDate(oldDate);
-    expect(formatted).not.toContain('ago');
-    expect(formatted).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
-  });
-
   it('select navigates to page and closes palette', async () => {
     const result = await freshPalette();
     await result.open();
@@ -170,7 +153,7 @@ describe('useCommandPalette', () => {
   it('select navigates to conversation', async () => {
     const result = await freshPalette();
     await result.open();
-    await nextTick();
+    await vi.waitFor(() => expect(result.filteredConversations.value.length).toBe(5));
 
     // Navigate past all 5 pages to first conversation
     for (let i = 0; i < 5; i++) {

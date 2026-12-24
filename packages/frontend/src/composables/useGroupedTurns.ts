@@ -89,6 +89,20 @@ export type GroupedTurn =
   | AgentPromptTurn
   | CompactionTurn;
 
+/** Stable id of a turn: the id of its first message, or of the compaction event. */
+export function turnKey(turn: GroupedTurn): string {
+  switch (turn.type) {
+    case 'assistant-group':
+      return turn.turns[0].message.id;
+    case 'system-group':
+      return turn.messages[0].id;
+    case 'compaction':
+      return turn.id;
+    default:
+      return turn.message.id;
+  }
+}
+
 /**
  * Classify a system-injected message by examining its content.
  *

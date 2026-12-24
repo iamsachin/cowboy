@@ -1,143 +1,109 @@
 <template>
-  <div>
-    <div v-if="loading" class="flex justify-center items-center h-32">
-      <span class="loading loading-spinner loading-md"></span>
-    </div>
-    <div v-else-if="!data || data.length === 0" class="flex justify-center items-center h-32">
-      <span class="text-base-content/50 text-sm">No data</span>
-    </div>
-    <div v-else>
-      <div class="flex gap-1">
-        <!-- Day-of-week labels -->
-        <div class="flex flex-col shrink-0" :style="{ gap: '2px' }">
-          <div
-            v-for="(label, i) in dayLabels"
-            :key="i"
-            class="text-xs text-base-content/50 flex items-center justify-end pr-1"
-            :style="{ height: '12px', width: '24px' }"
-          >
-            {{ label }}
-          </div>
+  <LoadError v-if="error" what="activity" @retry="$emit('retry')" />
+  <div v-else-if="loading || !data" class="flex justify-center items-center h-44">
+    <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
+  </div>
+  <div v-else>
+    <div class="flex gap-1 overflow-x-auto p-1">
+      <!-- Day-of-week labels -->
+      <div class="grid shrink-0 gap-1 pt-5 pr-1" style="grid-template-rows: repeat(7, 20px)">
+        <span v-for="(label, i) in ['', 'Mon', '', 'Wed', '', 'Fri', '']" :key="i" class="text-xs leading-5 text-right text-base-content/70">{{ label }}</span>
+      </div>
+      <div>
+        <!-- Month above the week it starts in -->
+        <div class="grid gap-1 h-5 text-xs text-base-content/70" :style="{ gridTemplateColumns: `repeat(${weeks}, 20px)` }" aria-hidden="true">
+          <span v-for="m in months" :key="m.column" class="whitespace-nowrap" :style="{ gridColumnStart: m.column }">{{ m.label }}</span>
         </div>
-        <!-- Heatmap grid -->
+        <!-- One tab stop; the arrow keys move between days -->
         <div
-          class="heatmap-grid"
-          :style="{
-            display: 'grid',
-            gridTemplateRows: 'repeat(7, 12px)',
-            gridAutoFlow: 'column',
-            gridAutoColumns: '12px',
-            gap: '2px',
-          }"
+          ref="gridRef"
+          class="grid gap-1"
+          style="grid-template-rows: repeat(7, 20px); grid-auto-flow: column; grid-auto-columns: 20px"
+          role="group"
+          aria-label="Conversations per day. Use the arrow keys to move between days."
+          @keydown="onKeydown"
         >
-          <div
+          <button
             v-for="(cell, i) in cells"
-            :key="i"
-            class="rounded-sm cursor-pointer hover:ring-1 hover:ring-base-content/30 tooltip"
-            :data-tip="`${cell.date}: ${cell.count} conversation${cell.count !== 1 ? 's' : ''}`"
-            :style="{
-              width: '12px',
-              height: '12px',
-              backgroundColor: intensityColor(cell.count, maxCount),
-            }"
-            @click="$emit('drillDown', cell.date)"
-          ></div>
+            :key="cell.date"
+            class="rounded-sm cursor-pointer hover:ring-1 hover:ring-base-content/50"
+            :class="{ 'ring-2 ring-base-content': cell.date === selected }"
+            :style="{ backgroundColor: intensityColor(cell.count) }"
+            :tabindex="i === focusIndex ? 0 : -1"
+            :aria-label="label(cell)"
+            :aria-pressed="cell.date === selected"
+            :title="label(cell)"
+            @click="focusIndex = i; $emit('drillDown', cell.date)"
+          ></button>
         </div>
       </div>
-      <!-- Color scale legend -->
-      <div class="flex items-center gap-1 mt-2">
-        <span class="text-xs text-base-content/50">Less</span>
-        <div
-          v-for="level in legendLevels"
-          :key="level"
-          class="rounded-sm"
-          :style="{
-            width: '12px',
-            height: '12px',
-            backgroundColor: intensityColor(level, 4),
-          }"
-        ></div>
-        <span class="text-xs text-base-content/50">More</span>
-      </div>
+    </div>
+    <!-- Colour scale -->
+    <div class="flex items-center gap-1 mt-2 text-xs text-base-content/70" aria-hidden="true">
+      <span>Less</span>
+      <span v-for="level in 5" :key="level" class="rounded-sm w-3 h-3" :style="{ backgroundColor: `var(--heatmap-${level - 1})` }"></span>
+      <span>More</span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { HeatmapDay } from '../types';
+import { HEATMAP_WEEKS } from '../composables/useAdvancedAnalytics';
+import { addDays, formatDay, localDay } from '../utils/dates';
+import LoadError from './LoadError.vue';
 
 const props = defineProps<{
-  data: HeatmapDay[];
+  data: HeatmapDay[] | null;
   loading: boolean;
+  error: string | null;
+  /** The day the page is showing, if it is a single one. */
+  selected: string | null;
 }>();
 
 defineEmits<{
   drillDown: [date: string];
+  retry: [];
 }>();
 
-const dayLabels = ['', 'Mon', '', 'Wed', '', 'Fri', ''];
+const cells = computed<HeatmapDay[]>(() => {
+  const counts = new Map((props.data ?? []).map((d) => [d.date, d.count]));
+  const today = new Date();
+  const start = addDays(today, -today.getDay() - (HEATMAP_WEEKS - 1) * 7); // a Sunday
+  return Array.from({ length: (HEATMAP_WEEKS - 1) * 7 + today.getDay() + 1 }, (_, i) => {
+    const date = localDay(addDays(start, i));
+    return { date, count: counts.get(date) ?? 0 };
+  });
+});
+const weeks = computed(() => Math.ceil(cells.value.length / 7));
+const maxCount = computed(() => Math.max(1, ...cells.value.map((c) => c.count)));
 
-interface HeatmapCell {
-  date: string;
-  count: number;
+const months = computed(() =>
+  cells.value.flatMap((cell, i) =>
+    cell.date.endsWith('-01') && Math.floor(i / 7) < weeks.value - 1
+      ? [{ column: Math.floor(i / 7) + 1, label: formatDay(cell.date).split(' ')[1] }]
+      : [],
+  ),
+);
+
+const label = (cell: HeatmapDay) => `${formatDay(cell.date)}: ${cell.count} conversation${cell.count === 1 ? '' : 's'}`;
+
+function intensityColor(count: number): string {
+  return `var(--heatmap-${count === 0 ? 0 : Math.ceil((count / maxCount.value) * 4)})`;
 }
 
-const cells = computed<HeatmapCell[]>(() => {
-  if (!props.data || props.data.length === 0) return [];
+const gridRef = ref<HTMLElement | null>(null);
+const focusIndex = ref(0);
+watch(cells, (c) => { focusIndex.value = c.length - 1; }, { immediate: true });
 
-  // Build a map of date -> count
-  const countMap = new Map<string, number>();
-  for (const d of props.data) {
-    countMap.set(d.date, d.count);
-  }
+const STEPS: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 };
 
-  // Find min/max dates from data
-  const dates = props.data.map((d) => d.date).sort();
-  const minDate = new Date(dates[0] + 'T00:00:00');
-  const maxDate = new Date(dates[dates.length - 1] + 'T00:00:00');
-
-  // Align start to Sunday (go back to previous Sunday)
-  const startDate = new Date(minDate);
-  const dayOfWeek = startDate.getDay(); // 0=Sun, 1=Mon, ...
-  startDate.setDate(startDate.getDate() - dayOfWeek);
-
-  // Align end to Saturday (go forward to next Saturday)
-  const endDate = new Date(maxDate);
-  const endDayOfWeek = endDate.getDay();
-  if (endDayOfWeek !== 6) {
-    endDate.setDate(endDate.getDate() + (6 - endDayOfWeek));
-  }
-
-  // Generate all cells from startDate to endDate
-  const result: HeatmapCell[] = [];
-  const current = new Date(startDate);
-  while (current <= endDate) {
-    const dateStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`;
-    result.push({
-      date: dateStr,
-      count: countMap.get(dateStr) ?? 0,
-    });
-    current.setDate(current.getDate() + 1);
-  }
-
-  return result;
-});
-
-const maxCount = computed(() => {
-  if (cells.value.length === 0) return 0;
-  return Math.max(...cells.value.map((c) => c.count));
-});
-
-const legendLevels = [0, 1, 2, 3, 4];
-
-function intensityColor(count: number, max: number): string {
-  if (count === 0 || max === 0) return 'var(--heatmap-0)';
-
-  const ratio = count / max;
-  if (ratio <= 0.25) return 'var(--heatmap-1)';
-  if (ratio <= 0.5) return 'var(--heatmap-2)';
-  if (ratio <= 0.75) return 'var(--heatmap-3)';
-  return 'var(--heatmap-4)';
+function onKeydown(e: KeyboardEvent) {
+  const next = focusIndex.value + (STEPS[e.key] ?? NaN);
+  if (!(next >= 0 && next < cells.value.length)) return;
+  e.preventDefault();
+  focusIndex.value = next;
+  (gridRef.value?.children[next] as HTMLElement).focus();
 }
 </script>

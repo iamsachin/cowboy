@@ -31,7 +31,7 @@
       >· {{ aggregate.running }} &#x27F3;</span>
       <span
         v-if="aggregate.unmatched > 0"
-        class="text-base-content/60 whitespace-nowrap"
+        class="text-base-content/70 whitespace-nowrap"
       >· {{ aggregate.unmatched }} ?</span>
       <span
         v-if="aggregate.missing > 0"
@@ -50,7 +50,6 @@
         <SubagentSummaryCard
           :toolCall="tc"
           :isActive="isActive"
-          :parentModel="parentModel"
         />
       </div>
     </div>
@@ -68,7 +67,6 @@ const props = defineProps<{
   /** Guaranteed length >= 2, all Task/Agent, all sharing messageId. */
   toolCalls: ToolCallRow[];
   isActive: boolean;
-  parentModel?: string | null;
 }>();
 
 /**

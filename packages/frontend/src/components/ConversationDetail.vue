@@ -5,23 +5,29 @@
       v-if="totalGroups > 0"
       class="sticky top-0 z-10 bg-base-200/95 backdrop-blur-sm border-b border-base-300 px-4 py-2 flex items-center justify-between rounded-t-lg mb-2"
     >
-      <span class="text-xs text-base-content/60">
-        {{ expandedCount > 0 ? `${expandedCount} of ${totalGroups} expanded` : `${totalGroups} assistant groups` }}
+      <span class="text-xs text-base-content/70">
+        {{ expandedCount > 0 ? `${expandedCount} of ${totalGroups} turns open` : `${totalGroups} turn${totalGroups === 1 ? '' : 's'}` }}
       </span>
-      <div class="tooltip tooltip-left" :data-tip="allExpanded ? 'Collapse All' : 'Expand All'">
-        <button class="btn btn-ghost btn-xs" @click="toggleAll">
-          <ChevronsUp v-if="allExpanded" class="w-4 h-4" />
-          <ChevronsDown v-else class="w-4 h-4" />
-        </button>
+      <div class="flex items-center gap-2">
+        <template v-if="failures.length > 0">
+          <span class="text-xs text-error">{{ failures.length }} failure{{ failures.length === 1 ? '' : 's' }}</span>
+          <button class="btn btn-xs" @click="nextFailure">
+            Next failure
+            <ArrowDown class="w-3 h-3" aria-hidden="true" />
+          </button>
+        </template>
+        <button class="btn btn-ghost btn-xs" @click="toggleAll">{{ allExpanded ? 'Close all' : 'Expand all' }}</button>
       </div>
     </div>
 
     <!-- Search bar (Cmd+F) - sticky below toolbar -->
-    <div class="sticky top-[40px] z-10">
+    <div class="sticky top-[41px] z-10">
       <ConversationSearchBar
         :query="searchState.query.value"
         :current-match="searchState.currentMatchDisplay.value"
         :total-matches="searchState.totalMatches.value"
+        :closed-matches="searchState.closedMatches.value"
+        :up-to-date="searchState.upToDate.value"
         :visible="searchState.isOpen.value"
         @update:query="searchState.query.value = $event"
         @next="searchState.goNext()"
@@ -97,12 +103,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onUnmounted, toRef } from 'vue';
-import { ChevronsDown, ChevronsUp } from 'lucide-vue-next';
+import { computed, provide, ref, watch, nextTick, onUnmounted, toRef } from 'vue';
+import { ArrowDown } from 'lucide-vue-next';
 import type { MessageRow, ToolCallRow, MessageTokenUsage, CompactionEvent } from '../types';
-import { groupTurns, type GroupedTurn } from '../composables/useGroupedTurns';
+import { groupTurns, turnKey } from '../composables/useGroupedTurns';
 import { useCollapseState } from '../composables/useCollapseState';
 import { useConversationSearch } from '../composables/useConversationSearch';
+import { provideOpenItems } from '../composables/useOpenItem';
+import { SUBAGENT_COSTS } from '../composables/subagentCosts';
+import { allToolCalls, isFailedCall } from '../utils/turn-helpers';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts';
 import { useScrollTracker } from '../composables/useScrollTracker';
 import ChatMessage from './ChatMessage.vue';
@@ -120,6 +129,7 @@ const props = defineProps<{
   toolCalls: ToolCallRow[];
   tokenUsageByMessage?: Record<string, MessageTokenUsage>;
   compactionEvents?: CompactionEvent[];
+  subagentCosts?: Record<string, number>;
   conversationId: string;
   newGroupKeys: Set<string>;
   scrollContainerRef: HTMLElement | null;
@@ -187,19 +197,9 @@ function handleScrollToBottom() {
   scrollToBottom(true);
 }
 
-function turnKey(turn: GroupedTurn): string {
-  if (turn.type === 'user') return turn.message.id;
-  if (turn.type === 'assistant-group') return turn.turns[0].message.id;
-  if (turn.type === 'system-group') return turn.messages[0].id;
-  if (turn.type === 'slash-command') return turn.message.id;
-  if (turn.type === 'agent-prompt') return turn.message.id;
-  if (turn.type === 'compaction') return turn.id;
-  // clear-divider
-  return turn.message.id;
-}
-
-const collapseState = useCollapseState();
-const { isExpanded, toggle, expandAll, collapseAll, expandedCount } = collapseState;
+const { isExpanded, toggle, expandAll, collapseAll, expandedCount } = useCollapseState();
+const openItems = provideOpenItems();
+provide(SUBAGENT_COSTS, computed(() => props.subagentCosts ?? {}));
 
 const groupIds = computed(() =>
   visibleTurns.value.filter(t => t.type === 'assistant-group').map(t => turnKey(t))
@@ -219,7 +219,42 @@ function toggleAll() {
 
 // --- In-conversation search (Cmd+F) ---
 const turnListRef = ref<HTMLElement | null>(null);
-const searchState = useConversationSearch(turnListRef, collapseState, groupIds);
+
+/**
+ * Scrolls to a turn, or to a message or tool call in it. Loads and opens the turn when needed;
+ * `open` also opens the item itself. Returns the element.
+ */
+async function goTo(key: string, itemId?: string, open = false): Promise<Element | null> {
+  const index = turns.value.findIndex((t) => turnKey(t) === key);
+  if (index < 0) return null;
+  if (index >= visibleCount.value) visibleCount.value = index + 1;
+  if (turns.value[index].type === 'assistant-group' && !isExpanded(key)) toggle(key);
+  if (itemId && open) openItems.set(itemId, true);
+  await nextTick();
+  const id = itemId && CSS.escape(itemId);
+  const el = (id && turnListRef.value?.querySelector(`[data-tool-call-id="${id}"], [data-message-id="${id}"]`))
+    || turnListRef.value?.querySelector(`[data-turn-key="${CSS.escape(key)}"]`)
+    || null;
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return el;
+}
+
+const searchState = useConversationSearch({
+  turns,
+  root: turnListRef,
+  isExpanded,
+  reveal: (match) => goTo(match.turnKey, match.itemId, true),
+});
+
+// --- Failures ---
+const failures = computed(() => allToolCalls(turns.value).filter(({ toolCall }) => isFailedCall(toolCall)));
+let failureIndex = -1;
+
+function nextFailure() {
+  failureIndex = (failureIndex + 1) % failures.value.length;
+  const { key, toolCall } = failures.value[failureIndex];
+  goTo(key, toolCall.id);
+}
 
 // --- Keyboard navigation (J/K/E) ---
 const focusedGroupIndex = ref(-1);
@@ -249,9 +284,6 @@ register({
   handler: () => {
     searchState.open();
   },
-  description: 'Search in conversation',
-  label: 'Cmd+F',
-  group: 'Navigation',
 });
 
 register({
@@ -264,9 +296,6 @@ register({
     );
     scrollFocusedIntoView();
   },
-  description: 'Next assistant group',
-  label: 'J',
-  group: 'Navigation',
 });
 
 register({
@@ -279,9 +308,6 @@ register({
     );
     scrollFocusedIntoView();
   },
-  description: 'Previous assistant group',
-  label: 'K',
-  group: 'Navigation',
 });
 
 register({
@@ -291,9 +317,6 @@ register({
       toggle(focusedGroupId.value);
     }
   },
-  description: 'Expand/collapse focused group',
-  label: 'E',
-  group: 'Navigation',
 });
 
 // Auto-expand last assistant group when new groups arrive (including single-group case)
@@ -322,19 +345,7 @@ onUnmounted(() => {
   searchState.close();
 });
 
-defineExpose({
-  loadUpTo(index: number) {
-    if (index >= visibleCount.value) {
-      visibleCount.value = index + 1;
-    }
-  },
-  expandGroup(key: string) {
-    if (!collapseState.isExpanded(key)) {
-      collapseState.toggle(key);
-    }
-  },
-  turns,
-});
+defineExpose({ goTo, turns });
 </script>
 
 <style scoped>

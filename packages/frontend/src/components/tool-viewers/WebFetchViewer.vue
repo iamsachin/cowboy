@@ -5,7 +5,7 @@
   <div v-else class="space-y-2">
     <div class="bg-base-300 rounded-lg p-3 space-y-1">
       <div class="font-mono break-all text-info select-all">{{ url }}</div>
-      <div v-if="prompt" class="text-base-content/60 whitespace-pre-wrap break-words">{{ prompt }}</div>
+      <div v-if="prompt" class="text-base-content/70 whitespace-pre-wrap break-words">{{ prompt }}</div>
     </div>
     <div
       v-if="outputText"

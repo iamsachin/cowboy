@@ -104,6 +104,11 @@ CREATE TABLE IF NOT EXISTS settings (
     server_port INTEGER NOT NULL DEFAULT 8123
 );
 
+-- What the user marked. Kept apart from conversations so clearing the data keeps it:
+-- conversation ids stay the same when the logs are read again.
+CREATE TABLE IF NOT EXISTS starred_conversations (conversation_id TEXT PRIMARY KEY NOT NULL);
+CREATE TABLE IF NOT EXISTS hidden_projects (project TEXT PRIMARY KEY NOT NULL);
+
 -- FTS5 virtual table for sub-agent content search (IMPR-6).
 -- `content` is tokenized for search; `tool_call_id` is UNINDEXED (projected out only);
 -- `kind` is UNINDEXED and forward-compatible (always 'subagent' today, future: 'compaction', etc.).

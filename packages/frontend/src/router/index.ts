@@ -21,6 +21,11 @@ const routes = [
     component: () => import('../pages/ConversationDetailPage.vue'),
   },
   {
+    path: '/projects/:name',
+    name: 'project',
+    component: () => import('../pages/ProjectPage.vue'),
+  },
+  {
     path: '/analytics',
     name: 'analytics',
     component: () => import('../pages/AnalyticsPage.vue'),

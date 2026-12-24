@@ -1,50 +1,53 @@
 <template>
   <div>
-    <!-- Table -->
     <div class="overflow-x-auto relative">
       <!-- Loading overlay for subsequent fetches -->
       <div
         v-if="loading && data"
         class="absolute inset-0 bg-base-200/60 z-10 flex items-center justify-center"
       >
-        <span class="loading loading-spinner loading-md"></span>
+        <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
       </div>
 
-      <table class="table table-zebra table-pin-rows table-sm">
+      <LoadError v-if="error" what="conversations" @retry="$emit('retry')" />
+      <!-- Fixed widths: the title takes everything the other columns leave -->
+      <table v-else class="table table-zebra table-pin-rows table-sm table-fixed min-w-[50rem]">
+        <colgroup>
+          <col class="w-10" />
+          <col />
+          <col class="w-24" />
+          <col v-if="showAgent" class="w-32" />
+          <col class="w-36" />
+          <col class="w-36" />
+          <col class="w-24" />
+          <col class="w-32" />
+        </colgroup>
         <thead>
           <tr>
-            <th
+            <th><span class="sr-only">Star</span></th>
+            <SortHeader
               v-for="col in columns"
               :key="col.field"
-              class="cursor-pointer select-none hover:bg-base-300"
-              @click="$emit('sort', col.field)"
-            >
-              <div class="flex items-center gap-1">
-                <span>{{ col.label }}</span>
-                <span v-if="sortField === col.field" class="text-xs opacity-70">
-                  {{ sortOrder === 'asc' ? '\u25B2' : '\u25BC' }}
-                </span>
-              </div>
-            </th>
+              :label="col.label"
+              :right="col.right"
+              :active="sortField === col.field"
+              :order="sortOrder"
+              @sort="$emit('sort', col.field)"
+            />
           </tr>
         </thead>
         <tbody :class="{ 'opacity-50 pointer-events-none': loading && data }">
           <!-- Loading state (first load) -->
           <tr v-if="loading && !data">
-            <td :colspan="columns.length" class="text-center py-8">
-              <span class="loading loading-spinner loading-md"></span>
+            <td :colspan="columns.length + 1" class="text-center py-8">
+              <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
             </td>
           </tr>
 
           <!-- Empty state -->
           <tr v-else-if="!data || data.rows.length === 0">
-            <td :colspan="columns.length" class="text-center py-8 text-base-content/50">
-              <template v-if="searchQuery">
-                No results for '{{ searchQuery }}'
-              </template>
-              <template v-else>
-                No conversations found
-              </template>
+            <td :colspan="columns.length + 1" class="text-center py-8 text-base-content/70">
+              {{ searchQuery ? `No results for '${searchQuery}'` : 'No conversations found' }}
             </td>
           </tr>
 
@@ -52,69 +55,52 @@
           <template v-else v-for="row in displayRows" :key="row.id">
             <tr
               class="cursor-pointer hover"
-              :class="{
-                'row-highlight': newIds.has(row.id),
-                'sub-row': row._isChild,
-              }"
-              @click="navigateToDetail(row.id)"
+              :class="{ 'row-highlight': newIds.has(row.id), 'sub-row': row._isChild }"
+              @click="router.push(`/conversations/${row.id}`)"
             >
-              <td :class="row._isChild ? 'pl-8' : 'pl-4'">
-                <div class="max-w-[11rem] 2xl:max-w-[16rem] flex items-center gap-1.5">
-                  <span
-                    v-if="('isActive' in row) && row.isActive"
-                    class="pulse-dot shrink-0"
-                    title="Running"
-                  ></span>
-                  <BotIcon
-                    v-if="row._isChild"
-                    class="w-3.5 h-3.5 text-base-content/30 shrink-0"
-                    title="Subagent"
-                  />
-                  <div class="min-w-0">
-                    <div class="truncate">{{ cleanTitle(row.title ?? '') || '--' }}</div>
-                    <div
-                      v-if="searchQuery && 'snippet' in row && row.snippet"
-                      class="text-xs text-base-content/60 truncate mt-0.5"
-                      v-html="sanitizeSnippet(row.snippet as string)"
-                    ></div>
-                  </div>
-                  <div
-                    v-if="row.hasCompaction"
-                    class="tooltip tooltip-top shrink-0"
-                    data-tip="Context was compacted"
-                  >
-                    <Scissors class="w-3 h-3 text-amber-400" />
-                  </div>
+              <td class="pr-0">
+                <StarButton v-if="!row._isChild" :id="row.id" :starred="row.starred ?? false" />
+              </td>
+              <td :class="{ 'pl-8': row._isChild }">
+                <div class="flex items-center gap-1.5">
+                  <span v-if="row.isActive" class="pulse-dot shrink-0" role="img" aria-label="Running" title="Running"></span>
+                  <BotIcon v-if="row._isChild" class="w-3.5 h-3.5 shrink-0" aria-label="Sub-agent" />
+                  <router-link :to="`/conversations/${row.id}`" class="truncate hover:underline" :title="cleanTitle(row.title ?? '')" @click.stop>
+                    {{ cleanTitle(row.title ?? '') || 'Untitled' }}
+                  </router-link>
+                  <Scissors v-if="row.hasCompaction" class="w-3 h-3 shrink-0 text-base-content/70" aria-label="Context was compacted" />
                 </div>
+                <div
+                  v-if="searchQuery && 'snippet' in row && row.snippet"
+                  class="text-xs text-base-content/70 truncate mt-0.5"
+                  v-html="sanitizeSnippet(row.snippet as string)"
+                ></div>
+                <button
+                  v-if="row.children?.length"
+                  class="flex items-center gap-1 min-h-6 text-xs text-base-content/70 hover:underline"
+                  :aria-expanded="expandedRows.has(row.id)"
+                  @click.stop="toggleChildren(row.id)"
+                >
+                  <ChevronRight class="w-3 h-3 transition-transform" :class="{ 'rotate-90': expandedRows.has(row.id) }" aria-hidden="true" />
+                  {{ row.children.length }} sub-agent{{ row.children.length === 1 ? '' : 's' }}
+                </button>
               </td>
-              <td class="whitespace-nowrap">
-                {{ formatDate(row.date) }}
+              <td class="whitespace-nowrap">{{ formatDay(row.date) }}</td>
+              <td v-if="showAgent"><AgentBadge v-if="!row._isChild" :agent="row.agent" /></td>
+              <td class="truncate"><ProjectLink v-if="!row._isChild" :name="row.project" /></td>
+              <td class="truncate" :title="row.model ?? ''">{{ row.model ?? 'Unknown' }}</td>
+              <td class="text-right tabular-nums" :title="`${(row.inputTokens + row.outputTokens).toLocaleString('en-US')} tokens`">
+                {{ formatTokenCount(row.inputTokens + row.outputTokens) }}
+                <span v-if="row._childrenTokens" class="block text-base-content/70 text-xs" title="Used by its sub-agents">+{{ formatTokenCount(row._childrenTokens) }}</span>
               </td>
-              <td>
-                <AgentBadge v-if="!row._isChild" :agent="row.agent" />
-              </td>
-              <td>
-                <div v-if="!row._isChild" class="max-w-[6rem] 2xl:max-w-[12rem] truncate" :title="row.project ?? ''">
-                  {{ row.project ?? '--' }}
-                </div>
-              </td>
-              <td>
-                <div class="max-w-[7rem] 2xl:max-w-[12rem] truncate" :title="row.model ?? ''">
-                  {{ row.model ?? '--' }}
-                </div>
-              </td>
-              <td class="text-right font-mono">
-                {{ formatTokens(row.inputTokens + row.outputTokens) }}
-                <span v-if="row._childrenTokens" class="block text-base-content/40 text-xs">(+{{ formatTokens(row._childrenTokens) }})</span>
-              </td>
-              <td class="whitespace-nowrap">
+              <td class="text-right tabular-nums whitespace-nowrap">
                 <template v-if="row.cost !== null">
-                  <span class="text-primary font-mono">{{ formatCost(row.cost) }}</span>
+                  {{ formatCost(row.cost) }}
                   <span v-if="row.savings !== null && row.savings > 0" class="block text-success text-xs">
                     saved {{ formatCost(row.savings) }}
                   </span>
                 </template>
-                <span v-else class="text-base-content/40" title="Unknown model">N/A</span>
+                <span v-else class="text-base-content/70" title="Unknown model">N/A</span>
               </td>
             </tr>
           </template>
@@ -127,33 +113,23 @@
       v-if="data && data.total > 0"
       class="flex items-center gap-4 mt-3 text-sm flex-wrap"
     >
-      <div class="join">
-        <button
-          class="join-item btn btn-sm"
-          :disabled="page <= 1"
-          @click="$emit('page', page - 1)"
-        >
-          &laquo;
-        </button>
+      <nav v-if="totalPages > 1" class="join" aria-label="Pages">
+        <button class="join-item btn btn-sm" :disabled="page <= 1" aria-label="Previous page" @click="$emit('page', page - 1)">&laquo;</button>
         <button
           v-for="p in visiblePages"
           :key="p"
           class="join-item btn btn-sm"
           :class="{ 'btn-active': p === page }"
+          :aria-current="p === page ? 'page' : undefined"
+          :aria-label="`Page ${p}`"
           @click="$emit('page', p)"
         >
           {{ p }}
         </button>
-        <button
-          class="join-item btn btn-sm"
-          :disabled="page >= totalPages"
-          @click="$emit('page', page + 1)"
-        >
-          &raquo;
-        </button>
-      </div>
-      <span class="text-base-content/60">
-        Showing {{ rangeStart }}-{{ rangeEnd }} of {{ data.total }} conversations
+        <button class="join-item btn btn-sm" :disabled="page >= totalPages" aria-label="Next page" @click="$emit('page', page + 1)">&raquo;</button>
+      </nav>
+      <span class="text-base-content/70">
+        Showing {{ rangeStart }}–{{ rangeEnd }} of {{ data.total.toLocaleString('en-US') }}
       </span>
     </div>
   </div>
@@ -163,9 +139,14 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import DOMPurify from 'dompurify';
-import { Scissors, Bot as BotIcon } from 'lucide-vue-next';
+import { ChevronRight, Scissors, Bot as BotIcon } from 'lucide-vue-next';
 import AgentBadge from './AgentBadge.vue';
-import { formatCost } from '../utils/format-tokens';
+import LoadError from './LoadError.vue';
+import ProjectLink from './ProjectLink.vue';
+import SortHeader from './SortHeader.vue';
+import StarButton from './StarButton.vue';
+import { formatDay } from '../utils/dates';
+import { formatCost, formatTokenCount } from '../utils/format-tokens';
 import { cleanTitle } from '../utils/content-sanitizer';
 import type { ConversationRow } from '../types';
 import type { BrowserResponse } from '../composables/useConversationBrowser';
@@ -173,16 +154,21 @@ import type { BrowserResponse } from '../composables/useConversationBrowser';
 const props = defineProps<{
   data: BrowserResponse | null;
   loading: boolean;
+  error: string | null;
   page: number;
   sortField: string;
   sortOrder: 'asc' | 'desc';
   newIds: Set<string>;
   searchQuery?: string;
+  showAgent: boolean;
+  /** Ids of the rows whose sub-agents are shown. */
+  expandedRows: Set<string>;
 }>();
 
 defineEmits<{
   sort: [field: string];
   page: [page: number];
+  retry: [];
 }>();
 
 const router = useRouter();
@@ -195,7 +181,7 @@ const displayRows = computed(() => {
       ? row.children.reduce((sum, c) => sum + c.inputTokens + c.outputTokens, 0)
       : 0;
     result.push({ ...row, _childrenTokens: childrenTokens || undefined });
-    if (row.children) {
+    if (row.children && props.expandedRows.has(row.id)) {
       for (const child of row.children) {
         result.push({ ...child, _isChild: true });
       }
@@ -204,36 +190,22 @@ const displayRows = computed(() => {
   return result;
 });
 
-const columns = [
+function toggleChildren(id: string): void {
+  if (!props.expandedRows.delete(id)) props.expandedRows.add(id);
+}
+
+const columns = computed(() => [
   { field: 'title', label: 'Title' },
   { field: 'date', label: 'Date' },
-  { field: 'agent', label: 'Agent' },
+  ...(props.showAgent ? [{ field: 'agent', label: 'Agent' }] : []),
   { field: 'project', label: 'Project' },
   { field: 'model', label: 'Model' },
-  { field: 'inputTokens', label: 'Tokens' },
-  { field: 'cost', label: 'Cost' },
-];
-
-const tokenFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function formatTokens(n: number): string {
-  return tokenFormatter.format(n);
-}
+  { field: 'inputTokens', label: 'Tokens', right: true },
+  { field: 'cost', label: 'Cost', right: true },
+] as { field: string; label: string; right?: boolean }[]);
 
 function sanitizeSnippet(html: string): string {
   return DOMPurify.sanitize(html, { ALLOWED_TAGS: ['mark'] });
-}
-
-function navigateToDetail(id: string): void {
-  router.push({ name: 'conversation-detail', params: { id } });
 }
 
 const totalPages = computed(() => {

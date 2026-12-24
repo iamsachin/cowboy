@@ -1,86 +1,51 @@
 <template>
-  <div class="bg-base-200 rounded-lg p-4">
-    <h2 class="text-sm font-semibold mb-2">Model Distribution</h2>
-    <div v-show="!data || data.length === 0" class="flex justify-center items-center h-48 text-base-content/50">
-      No data
-    </div>
-    <div v-show="data && data.length > 0" class="h-64">
-      <Doughnut :data="chartData" :options="chartOptions" />
-    </div>
-  </div>
+  <ChartCard title="Model Distribution" what="models" :loading="loading" :error="error" :empty="total === 0" @retry="$emit('retry')">
+    <ul class="space-y-3">
+      <li v-for="m in rows" :key="m.model">
+        <div class="flex items-baseline justify-between gap-3 text-sm">
+          <span class="truncate" :title="m.model">{{ m.model }}</span>
+          <span class="shrink-0 tabular-nums">
+            {{ share(m.totalTokens) }}
+            <span class="text-base-content/70 text-xs">{{ formatTokenCount(m.totalTokens) }}</span>
+          </span>
+        </div>
+        <div class="mt-1 h-2 rounded-full bg-base-300" aria-hidden="true">
+          <div class="h-2 rounded-full bg-primary" :style="{ width: `max(2px, ${(m.totalTokens / total) * 100}%)` }"></div>
+        </div>
+      </li>
+    </ul>
+  </ChartCard>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Doughnut } from 'vue-chartjs';
-import {
-  Chart as ChartJS,
-  ArcElement,
-  Tooltip,
-  Legend,
-} from 'chart.js';
 import type { ModelDistributionEntry } from '../types';
-import { getChartThemeColors } from '../utils/chart-theme';
-
-ChartJS.register(ArcElement, Tooltip, Legend);
+import { formatTokenCount } from '../utils/format-tokens';
+import ChartCard from './ChartCard.vue';
 
 const props = defineProps<{
-  data: ModelDistributionEntry[];
+  data: ModelDistributionEntry[] | null;
+  loading: boolean;
+  error: string | null;
 }>();
+defineEmits<{ retry: [] }>();
 
-const PALETTE = [
-  'rgba(56, 189, 248, 0.8)',   // sky
-  'rgba(168, 85, 247, 0.8)',   // purple
-  'rgba(52, 211, 153, 0.8)',   // emerald
-  'rgba(251, 191, 36, 0.8)',   // amber
-  'rgba(244, 114, 182, 0.8)',  // pink
-  'rgba(96, 165, 250, 0.8)',   // blue
-  'rgba(248, 113, 113, 0.8)',  // red
-  'rgba(163, 230, 53, 0.8)',   // lime
-];
+const MAX_ROWS = 7;
 
-const chartData = computed(() => ({
-  labels: props.data.map((d) => d.model),
-  datasets: [
-    {
-      data: props.data.map((d) => d.totalTokens),
-      backgroundColor: props.data.map((_, i) => PALETTE[i % PALETTE.length]),
-      borderColor: 'transparent',
-      borderWidth: 1,
-    },
-  ],
-}));
+const total = computed(() => (props.data ?? []).reduce((sum, m) => sum + m.totalTokens, 0));
 
-const chartOptions = computed(() => {
-  const themeColors = getChartThemeColors();
-  return {
-  responsive: true,
-  animation: false as const,
-  maintainAspectRatio: false,
-  cutout: '55%',
-  plugins: {
-    legend: {
-      position: 'bottom' as const,
-      labels: {
-        color: themeColors.legendText,
-        boxWidth: 12,
-        font: { size: 11 },
-        padding: 8,
-        usePointStyle: true,
-        pointStyle: 'circle',
-      },
-    },
-    tooltip: {
-      usePointStyle: true,
-      callbacks: {
-        label: (ctx: { label?: string; parsed: number }) => {
-          const total = props.data.reduce((sum, d) => sum + d.totalTokens, 0);
-          const pct = total > 0 ? ((ctx.parsed / total) * 100).toFixed(1) : '0';
-          return `${ctx.label}: ${ctx.parsed.toLocaleString()} tokens (${pct}%)`;
-        },
-      },
-    },
-  },
-};
+const rows = computed(() => {
+  const sorted = [...(props.data ?? [])].sort((a, b) => b.totalTokens - a.totalTokens);
+  if (sorted.length <= MAX_ROWS) return sorted;
+  const rest = sorted.slice(MAX_ROWS - 1);
+  return [
+    ...sorted.slice(0, MAX_ROWS - 1),
+    { model: `${rest.length} more models`, totalTokens: rest.reduce((sum, m) => sum + m.totalTokens, 0) },
+  ];
 });
+
+function share(tokens: number): string {
+  const pct = (tokens / total.value) * 100;
+  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
+}
 </script>

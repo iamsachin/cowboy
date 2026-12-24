@@ -1,18 +1,13 @@
 <template>
-  <div class="card bg-base-200 rounded-box">
-    <div class="card-body">
-      <h2 class="card-title text-sm">Token Usage Over Time</h2>
-      <div v-show="loading" class="flex justify-center items-center h-48">
-        <span class="loading loading-spinner loading-md"></span>
-      </div>
-      <div v-show="!loading && (!data || data.length === 0)" class="flex justify-center items-center h-48">
-        <span class="text-base-content/50 text-sm">No data</span>
-      </div>
-      <div v-show="!loading && data && data.length > 0" class="h-64">
-        <Line :data="chartData" :options="chartOptions" />
+  <ChartCard title="Token Usage Over Time" what="tokens" :loading="loading" :error="error" :empty="!data?.length" @retry="$emit('retry')">
+    <!-- Two scales: cached tokens are often a hundred times the rest and would flatten it -->
+    <div v-for="chart in charts" :key="chart.title">
+      <h3 class="text-xs text-base-content/70">{{ chart.title }} · up to {{ formatTokenCount(chart.max) }} {{ PER[granularity] }}</h3>
+      <div class="h-36">
+        <Line :data="chart.data" :options="options" :aria-label="chart.title" />
       </div>
     </div>
-  </div>
+  </ChartCard>
 </template>
 
 <script setup lang="ts">
@@ -28,106 +23,86 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import type { TimeSeriesPoint } from '../types';
+import type { Granularity, TimeSeriesPoint } from '../types';
 import { getChartThemeColors } from '../utils/chart-theme';
+import { formatPeriod } from '../utils/dates';
+import { formatTokenCount } from '../utils/format-tokens';
+import ChartCard from './ChartCard.vue';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend);
 
-const props = withDefaults(defineProps<{
-  data: TimeSeriesPoint[];
-  loading?: boolean;
-}>(), { loading: false });
+const props = defineProps<{
+  data: TimeSeriesPoint[] | null;
+  granularity: Granularity;
+  loading: boolean;
+  error: string | null;
+}>();
+defineEmits<{ retry: [] }>();
 
-const chartData = computed(() => ({
-  labels: props.data.map((p) => p.period),
-  datasets: [
-    {
-      label: 'Input',
-      data: props.data.map((p) => p.inputTokens),
-      borderColor: 'rgba(56, 189, 248, 0.8)',
-      backgroundColor: 'rgba(56, 189, 248, 0.3)',
-      borderWidth: 1.5,
-      fill: true,
-      tension: 0.3,
-      pointRadius: 2,
-    },
-    {
-      label: 'Output',
-      data: props.data.map((p) => p.outputTokens),
-      borderColor: 'rgba(192, 132, 252, 0.8)',
-      backgroundColor: 'rgba(192, 132, 252, 0.3)',
-      borderWidth: 1.5,
-      fill: true,
-      tension: 0.3,
-      pointRadius: 2,
-    },
-    {
-      label: 'Cache Read',
-      data: props.data.map((p) => p.cacheReadTokens),
-      borderColor: 'rgba(52, 211, 153, 0.8)',
-      backgroundColor: 'rgba(52, 211, 153, 0.3)',
-      borderWidth: 1.5,
-      fill: true,
-      tension: 0.3,
-      pointRadius: 2,
-    },
-    {
-      label: 'Cache Creation',
-      data: props.data.map((p) => p.cacheCreationTokens),
-      borderColor: 'rgba(251, 191, 36, 0.8)',
-      backgroundColor: 'rgba(251, 191, 36, 0.3)',
-      borderWidth: 1.5,
-      fill: true,
-      tension: 0.3,
-      pointRadius: 2,
-    },
-  ],
-}));
+const PER: Record<Granularity, string> = { daily: 'a day', weekly: 'a week', monthly: 'a month' };
 
-const chartOptions = computed(() => {
-  const themeColors = getChartThemeColors();
+type Series = { label: string; key: 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheCreationTokens'; border: string; fill: string };
+
+function build(title: string, series: Series[]) {
+  const points = props.data ?? [];
   return {
-  responsive: true,
-  animation: false as const,
-  maintainAspectRatio: false,
-  interaction: {
-    mode: 'index' as const,
-    intersect: false,
-  },
-  scales: {
-    x: {
-      grid: { color: themeColors.grid },
-      ticks: { color: themeColors.text, maxRotation: 45, font: { size: 10 } },
+    title,
+    max: Math.max(0, ...points.map((p) => series.reduce((sum, s) => sum + p[s.key], 0))),
+    data: {
+      labels: points.map((p) => formatPeriod(p.period, props.granularity)),
+      datasets: series.map((s) => ({
+        label: s.label,
+        data: points.map((p) => p[s.key]),
+        borderColor: s.border,
+        backgroundColor: s.fill,
+        borderWidth: 1.5,
+        fill: true,
+        tension: 0.3,
+        pointRadius: 2,
+      })),
     },
-    y: {
-      stacked: true,
-      grid: { color: themeColors.grid },
-      ticks: {
-        color: themeColors.text,
-        callback: (value: number | string) => {
-          const n = Number(value);
-          if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-          if (n >= 1_000) return `${(n / 1_000).toFixed(0)}k`;
-          return String(n);
+  };
+}
+
+const charts = computed(() => {
+  const c = getChartThemeColors();
+  return [
+    build('Input and output', [
+      { label: 'Input', key: 'inputTokens', border: c.inputBorder, fill: c.inputFill },
+      { label: 'Output', key: 'outputTokens', border: c.outputBorder, fill: c.outputFill },
+    ]),
+    build('Cached', [
+      { label: 'Cache read', key: 'cacheReadTokens', border: 'rgba(52, 211, 153, 0.8)', fill: 'rgba(52, 211, 153, 0.3)' },
+      { label: 'Cache write', key: 'cacheCreationTokens', border: 'rgba(251, 191, 36, 0.8)', fill: 'rgba(251, 191, 36, 0.3)' },
+    ]),
+  ];
+});
+
+const options = computed(() => {
+  const c = getChartThemeColors();
+  return {
+    responsive: true,
+    animation: false as const,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index' as const, intersect: false },
+    scales: {
+      x: { grid: { color: c.grid }, ticks: { color: c.text, maxRotation: 0, font: { size: 10 } } },
+      y: {
+        stacked: true,
+        grid: { color: c.grid },
+        ticks: { color: c.text, maxTicksLimit: 4, callback: (v: number | string) => formatTokenCount(Number(v)) },
+      },
+    },
+    plugins: {
+      legend: { labels: { color: c.text, boxWidth: 12, font: { size: 11 }, usePointStyle: true, pointStyle: 'circle' } },
+      tooltip: {
+        usePointStyle: true,
+        callbacks: {
+          label: (ctx: { dataset: { label?: string }; parsed: { y: number | null } }) =>
+            `${ctx.dataset.label}: ${(ctx.parsed.y ?? 0).toLocaleString('en-US')}`,
         },
       },
     },
-  },
-  plugins: {
-    legend: {
-      labels: { color: themeColors.legendText, boxWidth: 12, font: { size: 11 }, usePointStyle: true, pointStyle: 'circle' },
-    },
-    tooltip: {
-      usePointStyle: true,
-      callbacks: {
-        label: (ctx: { dataset: { label?: string }; parsed: { y: number | null } }) => {
-          const label = ctx.dataset.label || '';
-          const val = ctx.parsed.y ?? 0;
-          return `${label}: ${val.toLocaleString()}`;
-        },
-      },
-    },
-  },
-};
+  };
 });
 </script>

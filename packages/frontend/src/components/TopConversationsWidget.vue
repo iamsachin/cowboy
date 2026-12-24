@@ -6,23 +6,27 @@
         <button
           class="join-item btn btn-xs"
           :class="sortMode === 'cost' ? 'btn-primary' : 'btn-ghost'"
+          :aria-pressed="sortMode === 'cost'"
           @click="setSortMode('cost')"
         >Cost</button>
         <button
           class="join-item btn btn-xs"
           :class="sortMode === 'tokens' ? 'btn-primary' : 'btn-ghost'"
+          :aria-pressed="sortMode === 'tokens'"
           @click="setSortMode('tokens')"
         >Tokens</button>
       </div>
     </div>
 
+    <LoadError v-if="error" what="conversations" @retry="reload" />
+
     <!-- Loading state -->
-    <div v-if="loading && rows.length === 0" class="flex justify-center py-6">
+    <div v-else-if="loading && rows.length === 0" class="flex justify-center py-6">
       <span class="loading loading-spinner loading-md"></span>
     </div>
 
     <!-- Empty state -->
-    <div v-else-if="rows.length === 0" class="text-center py-6 text-base-content/50">
+    <div v-else-if="rows.length === 0" class="text-center py-6 text-base-content/70">
       No conversations in this period
     </div>
 
@@ -31,10 +35,9 @@
       <table class="table table-zebra table-sm">
         <thead>
           <tr>
-            <th class="w-12"></th>
+            <th class="w-12"><span class="sr-only">Rank</span></th>
             <th>Title</th>
             <th>Project</th>
-            <th>Agent</th>
             <th class="text-right">Tokens</th>
             <th class="text-right">Cost</th>
             <th>Date</th>
@@ -52,24 +55,18 @@
                 {{ index + 1 }}
               </span>
             </td>
-            <td>
-              <div class="max-w-[12rem] truncate">
-                {{ row.title ? truncate(row.title, 30) : 'Untitled' }}
-              </div>
+            <td class="w-full max-w-0">
+              <router-link :to="`/conversations/${row.id}`" class="block truncate hover:underline" @click.stop>
+                {{ cleanTitle(row.title ?? '') || 'Untitled' }}
+              </router-link>
             </td>
-            <td>{{ row.project ?? '--' }}</td>
-            <td><AgentBadge :agent="row.agent" /></td>
-            <td class="text-right font-mono">
-              {{ numberFormatter.format(row.inputTokens + row.outputTokens) }}
+            <td class="whitespace-nowrap"><ProjectLink :name="row.project" /></td>
+            <td class="text-right tabular-nums">
+              {{ formatTokenCount(row.inputTokens + row.outputTokens) }}
             </td>
-            <td class="text-right whitespace-nowrap">
-              <span v-if="row.cost !== null" class="text-primary font-mono">
-                {{ currencyFormatter.format(row.cost) }}
-              </span>
-              <span v-else class="text-base-content/40">--</span>
-            </td>
+            <td class="text-right tabular-nums whitespace-nowrap">{{ row.cost === null ? 'N/A' : formatCost(row.cost) }}</td>
             <td class="whitespace-nowrap">
-              {{ dateFormatter.format(new Date(row.date)) }}
+              {{ formatDay(row.date) }}
             </td>
           </tr>
         </tbody>
@@ -79,13 +76,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onScopeDispose } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import AgentBadge from './AgentBadge.vue';
 import { useDateRange } from '../composables/useDateRange';
-import { useWebSocket } from '../composables/useWebSocket';
-import type { ConversationRow } from '../types';
-import { API_BASE } from '../utils/api-base';
+import { useLiveFetch } from '../composables/useLiveFetch';
+import type { ConversationListResponse } from '../types';
+import { cleanTitle } from '../utils/content-sanitizer';
+import { formatDay } from '../utils/dates';
+import { formatCost, formatTokenCount } from '../utils/format-tokens';
+import LoadError from './LoadError.vue';
+import ProjectLink from './ProjectLink.vue';
 
 type SortMode = 'cost' | 'tokens';
 const STORAGE_KEY = 'topConversations:sortMode';
@@ -93,8 +93,6 @@ const STORAGE_KEY = 'topConversations:sortMode';
 const router = useRouter();
 const { dateRange } = useDateRange();
 
-const rows = ref<ConversationRow[]>([]);
-const loading = ref(false);
 const sortMode = ref<SortMode>((localStorage.getItem(STORAGE_KEY) as SortMode) || 'cost');
 
 function setSortMode(mode: SortMode) {
@@ -102,66 +100,10 @@ function setSortMode(mode: SortMode) {
   localStorage.setItem(STORAGE_KEY, mode);
 }
 
-
-const numberFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const currencyFormatter = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
+const { data, loading, error, reload } = useLiveFetch<ConversationListResponse>(() => {
+  const { from, to } = dateRange.value;
+  const sort = sortMode.value === 'tokens' ? 'inputTokens' : 'cost';
+  return `/api/analytics/conversations?sort=${sort}&order=desc&limit=3&from=${from}&to=${to}`;
 });
-const dateFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-});
-
-function truncate(str: string, len: number): string {
-  return str.length > len ? str.slice(0, len) + '...' : str;
-}
-
-async function fetchTop(isLive = false) {
-  if (!isLive) loading.value = true;
-  try {
-    const { from, to } = dateRange.value;
-    const sort = sortMode.value === 'tokens' ? 'inputTokens' : 'cost';
-    const res = await fetch(
-      `${API_BASE}/api/analytics/conversations?sort=${sort}&order=desc&limit=3&from=${from}&to=${to}`
-    );
-    if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
-    const data = await res.json();
-    rows.value = data.rows;
-  } catch {
-    // Silently fail - widget is non-critical
-  } finally {
-    loading.value = false;
-  }
-}
-
-watch(
-  () => [dateRange.value, sortMode.value],
-  () => fetchTop(),
-  { deep: true, immediate: true }
-);
-
-// Debounced WS refetch
-let wsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-function debouncedWsRefetch(): void {
-  if (wsDebounceTimer) clearTimeout(wsDebounceTimer);
-  wsDebounceTimer = setTimeout(() => {
-    wsDebounceTimer = null;
-    fetchTop(true);
-  }, 500);
-}
-
-const { on } = useWebSocket();
-on('conversation:changed', debouncedWsRefetch);
-on('conversation:created', debouncedWsRefetch);
-on('system:full-refresh', debouncedWsRefetch);
-
-onScopeDispose(() => {
-  if (wsDebounceTimer) {
-    clearTimeout(wsDebounceTimer);
-    wsDebounceTimer = null;
-  }
-});
+const rows = computed(() => data.value?.rows ?? []);
 </script>

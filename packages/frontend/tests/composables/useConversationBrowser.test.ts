@@ -3,21 +3,17 @@ import { ref, effectScope } from 'vue';
 
 // --- Mocks ---
 
-const wsCallbacks = new Map<string, Function>();
+const wsCallbacks = new Map<string, Set<Function>>();
+const fire = (type: string) => wsCallbacks.get(type)?.forEach((cb) => cb({}));
 vi.mock('../../src/composables/useWebSocket', () => ({
   useWebSocket: () => ({
     state: ref('connected'),
     reconnectAttempt: ref(0),
     on: vi.fn((type: string, cb: Function) => {
-      wsCallbacks.set(type, cb);
-      return () => wsCallbacks.delete(type);
+      wsCallbacks.set(type, (wsCallbacks.get(type) ?? new Set()).add(cb));
+      return () => wsCallbacks.get(type)?.delete(cb);
     }),
   }),
-}));
-
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: {} }),
-  useRouter: () => ({ replace: vi.fn() }),
 }));
 
 vi.mock('../../src/composables/useDateRange', () => ({
@@ -56,6 +52,7 @@ describe('useConversationBrowser', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.resetModules();
     wsCallbacks.clear();
     fetchSpy = vi.fn().mockResolvedValue(makeResponse(['A', 'B']));
     globalThis.fetch = fetchSpy as any;
@@ -65,6 +62,9 @@ describe('useConversationBrowser', () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
+
+  /** Requests for the list itself, not for the filter options. */
+  const listCalls = () => fetchSpy.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/conversations?'));
 
   async function createComposable() {
     const mod = await import('../../src/composables/useConversationBrowser');
@@ -82,22 +82,22 @@ describe('useConversationBrowser', () => {
   it('debounces WS refetch at 500ms', async () => {
     await createComposable();
 
-    wsCallbacks.get('conversation:created')!({} as any);
+    fire('conversation:created');
     await vi.advanceTimersByTimeAsync(300);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(listCalls()).toHaveLength(0);
 
-    wsCallbacks.get('conversation:created')!({} as any);
+    fire('conversation:created');
     await vi.advanceTimersByTimeAsync(500);
 
     // Only one fetch: debounced
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(listCalls()).toHaveLength(1);
   });
 
   it('does not reset page on WS refetch', async () => {
     const { result } = await createComposable();
 
     result.page.value = 3;
-    wsCallbacks.get('conversation:created')!({} as any);
+    fire('conversation:created');
     await vi.advanceTimersByTimeAsync(500);
 
     expect(result.page.value).toBe(3);
@@ -107,7 +107,7 @@ describe('useConversationBrowser', () => {
     const { result } = await createComposable();
 
     fetchSpy.mockResolvedValue(makeResponse(['C', 'A', 'B']));
-    wsCallbacks.get('conversation:created')!({} as any);
+    fire('conversation:created');
     await vi.advanceTimersByTimeAsync(500);
 
     expect(result.newIds.value.has('C')).toBe(true);
@@ -119,11 +119,59 @@ describe('useConversationBrowser', () => {
     const { scope } = await createComposable();
 
     // Fire a WS event to create a pending debounce timer
-    wsCallbacks.get('conversation:created')!({} as any);
+    fire('conversation:created');
 
     clearTimeoutSpy.mockClear();
     scope.stop();
 
     expect(clearTimeoutSpy).toHaveBeenCalled();
+  });
+
+  it('keeps filters, page and rows after leaving and coming back', async () => {
+    const first = await createComposable();
+    first.result.project.value = 'demo';
+    await vi.runAllTimersAsync();
+    first.result.page.value = 2;
+    await vi.runAllTimersAsync();
+    first.scope.stop();
+
+    const { result } = await createComposable();
+    expect(result.project.value).toBe('demo');
+    expect(result.page.value).toBe(2);
+    expect(result.data.value?.rows).toHaveLength(2);
+  });
+
+  it('goes back to page 1 with a single request when a filter changes', async () => {
+    const { result } = await createComposable();
+    result.page.value = 3;
+    await vi.runAllTimersAsync();
+    fetchSpy.mockClear();
+
+    result.project.value = 'demo';
+    await vi.runAllTimersAsync();
+    expect(listCalls()).toHaveLength(1);
+    expect(listCalls()[0]).toContain('page=1');
+    expect(listCalls()[0]).toContain('project=demo');
+  });
+
+  it('ignores the date range for starred conversations', async () => {
+    const { result } = await createComposable();
+    result.starredOnly.value = true;
+    await vi.runAllTimersAsync();
+    expect(listCalls()[0]).toContain('from=2020-01-01');
+    expect(listCalls()[0]).toContain('starred=true');
+  });
+
+  it('reports a failed load, but not a failed live update', async () => {
+    const { result } = await createComposable();
+    fetchSpy.mockResolvedValue({ ok: false, status: 500 });
+    fire('conversation:created');
+    await vi.runAllTimersAsync();
+    expect(result.error.value).toBeNull();
+    expect(result.data.value?.rows).toHaveLength(2);
+
+    result.reload();
+    await vi.runAllTimersAsync();
+    expect(result.error.value).toContain('500');
   });
 });

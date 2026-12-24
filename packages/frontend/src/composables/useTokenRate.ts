@@ -5,7 +5,6 @@ import { API_BASE } from '../utils/api-base';
 
 // Module-level singleton state
 const tokenRate = ref<TokenRatePoint[]>([]);
-const loading = ref(false);
 let started = false;
 let wsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -50,16 +49,19 @@ const filledTokenRate = computed<TokenRatePoint[]>(() => {
   return slots;
 });
 
-// Current minute rates from the filled array (last slot = current minute)
-const currentInput = computed(() => {
-  const arr = filledTokenRate.value;
-  return arr.length > 0 ? arr[arr.length - 1].inputTokens : 0;
-});
+/** Written tokens: the average of the last 5 minutes, and one bar for every 2 minutes. */
+export function summarizeRate(minutes: TokenRatePoint[]) {
+  const recent = minutes.slice(-5);
+  const bars: { minute: string; tokens: number }[] = [];
+  for (let i = 0; i < minutes.length; i += 2) {
+    bars.push({ minute: minutes[i].minute, tokens: minutes[i].outputTokens + (minutes[i + 1]?.outputTokens ?? 0) });
+  }
+  return { perMinute: Math.round(recent.reduce((sum, m) => sum + m.outputTokens, 0) / 5), bars };
+}
 
-const currentOutput = computed(() => {
-  const arr = filledTokenRate.value;
-  return arr.length > 0 ? arr[arr.length - 1].outputTokens : 0;
-});
+const summary = computed(() => summarizeRate(filledTokenRate.value));
+const perMinute = computed(() => summary.value.perMinute);
+const bars = computed(() => summary.value.bars);
 
 export function useTokenRate() {
   if (!started) {
@@ -72,21 +74,11 @@ export function useTokenRate() {
     on('system:full-refresh', debouncedWsRefetch);
 
     // Initial fetch
-    loading.value = true;
-    fetchTokenRate().finally(() => {
-      loading.value = false;
-    });
+    fetchTokenRate();
 
     // Poll every 20s for a more "live" speed feel
     setInterval(fetchTokenRate, 20_000);
   }
 
-  return {
-    tokenRate,
-    loading,
-    currentInput,
-    currentOutput,
-    filledTokenRate,
-    fetchTokenRate,
-  };
+  return { perMinute, bars };
 }

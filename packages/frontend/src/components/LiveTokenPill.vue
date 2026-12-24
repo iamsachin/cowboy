@@ -1,44 +1,41 @@
 <template>
-  <div
-    class="mx-2 mb-2 overflow-hidden"
-    :class="isIdle ? 'opacity-50' : ''"
-  >
-    <template v-if="!collapsed">
-      <!-- Chart -->
-      <div class="h-44">
-        <LiveTokenChart :data="filledTokenRate" />
+  <div v-if="collapsed" class="flex justify-center py-2">
+    <Activity class="w-4 h-4 text-base-content/70" />
+  </div>
+  <div v-else class="px-4 py-3">
+    <div class="flex items-baseline justify-between gap-2 text-xs text-base-content/70">
+      <span>
+        <span class="text-xl leading-tight font-bold text-base-content">{{ perMinute > 0 ? formatTokenCount(perMinute) : 'Idle' }}</span>
+        <template v-if="perMinute > 0"> tokens/min</template>
+      </span>
+      <span>Last hour</span>
+    </div>
+    <div class="flex items-end gap-0.5 h-10 mt-2" role="img" :aria-label="`${formatTokenCount(total)} tokens written in the last hour`">
+      <!-- The full height is hoverable, not only the bar -->
+      <div v-for="(bar, i) in bars" :key="i" class="flex-1 h-full flex items-end" :title="`${shortTime(`${bar.minute}:00Z`)}: ${formatTokenCount(bar.tokens)} tokens`">
+        <div
+          class="w-full min-h-0.5 rounded-t-xs bg-(--chart-output-border)"
+          :class="{ 'opacity-50': i < bars.length - RECENT_BARS }"
+          :style="{ height: `${(bar.tokens / highest) * 100}%` }"
+        ></div>
       </div>
-      <!-- Speed indicators -->
-      <div class="flex items-center justify-center gap-3 px-3 py-1.5 text-xs text-base-content/70">
-        <span>&#8593; {{ formatTokenCount(currentInput) }}/min</span>
-        <span>&#8595; {{ formatTokenCount(currentOutput) }}/min</span>
-      </div>
-    </template>
-    <template v-else>
-      <!-- Collapsed: icon only -->
-      <div class="flex justify-center py-2">
-        <Activity class="w-4 h-4 text-base-content/70" />
-      </div>
-    </template>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Activity } from 'lucide-vue-next';
-import LiveTokenChart from './LiveTokenChart.vue';
 import { useTokenRate } from '../composables/useTokenRate';
+import { shortTime } from '../utils/dates';
 import { formatTokenCount } from '../utils/format-tokens';
 
-const props = defineProps<{
-  collapsed: boolean;
-}>();
+defineProps<{ collapsed: boolean }>();
 
-const {
-  currentInput,
-  currentOutput,
-  filledTokenRate,
-} = useTokenRate();
+/** About the minutes the number is an average of */
+const RECENT_BARS = 3;
 
-const isIdle = computed(() => currentInput.value === 0 && currentOutput.value === 0);
+const { perMinute, bars } = useTokenRate();
+const total = computed(() => bars.value.reduce((sum, b) => sum + b.tokens, 0));
+const highest = computed(() => Math.max(1, ...bars.value.map((b) => b.tokens)));
 </script>

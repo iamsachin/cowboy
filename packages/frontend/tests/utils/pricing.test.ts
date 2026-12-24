@@ -5,6 +5,7 @@ const inputPrice = (model: string) => calculateCost(model, 1_000_000, 0, 0, 0)?.
 
 describe('calculateCost', () => {
   it('matches the right model version', () => {
+    expect(inputPrice('claude-opus-5-6')).toBe(4);
     expect(inputPrice('claude-opus-5-5')).toBe(4);
     expect(inputPrice('claude-opus-5')).toBe(5);
     expect(inputPrice('claude-opus-4-20250514')).toBe(15);
@@ -13,7 +14,7 @@ describe('calculateCost', () => {
   });
 
   it('leaves unknown versions unpriced instead of guessing', () => {
-    expect(inputPrice('claude-opus-5-6')).toBeUndefined();
+    expect(inputPrice('claude-opus-5-99')).toBeUndefined();
     expect(inputPrice('claude-opus-5-5-1')).toBeUndefined();
   });
 });

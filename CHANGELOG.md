@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.8.1
+
+- Add prices for Claude Opus 5.6, Sonnet 5.6, and Mythos 5, 5.1 and 5.2. Usage already recorded for these models is now included in your totals
+
 ## v3.8.0
 
 - Install updates from inside the app: "Check for updates" now offers "Install and restart"

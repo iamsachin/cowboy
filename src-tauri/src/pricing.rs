@@ -81,6 +81,7 @@ mod tests {
 
     #[test]
     fn matches_the_right_model_version() {
+        assert_eq!(input_price("claude-opus-5-6"), Some(4.0));
         assert_eq!(input_price("claude-opus-5-5"), Some(4.0));
         assert_eq!(input_price("claude-opus-5"), Some(5.0));
         assert_eq!(input_price("claude-opus-4-20250514"), Some(15.0));
@@ -91,7 +92,7 @@ mod tests {
 
     #[test]
     fn unknown_versions_are_unpriced_not_guessed() {
-        assert_eq!(input_price("claude-opus-5-6"), None);
+        assert_eq!(input_price("claude-opus-5-99"), None);
         assert_eq!(input_price("claude-opus-4-9"), None);
         assert_eq!(input_price("claude-opus-5-5-1"), None);
         assert_eq!(input_price("<synthetic>"), None);

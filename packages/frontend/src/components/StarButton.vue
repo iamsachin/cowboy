@@ -30,7 +30,7 @@ async function toggle() {
     if (!res.ok) throw new Error();
   } catch {
     on.value = !on.value;
-    toast.error("Couldn't save the star", { label: 'Try again', run: toggle });
+    toast.error("Couldn't save the star", 'The conversation is as it was.', { label: 'Try again', run: toggle });
   }
 }
 </script>

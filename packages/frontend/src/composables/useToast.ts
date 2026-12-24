@@ -7,7 +7,8 @@ export interface ToastAction {
 
 export interface Toast {
   id: number;
-  message: string;
+  title: string;
+  detail: string;
   type: 'success' | 'error';
   action?: ToastAction;
 }
@@ -20,16 +21,16 @@ function removeToast(id: number) {
   toasts.value = toasts.value.filter((t) => t.id !== id);
 }
 
-function success(message: string) {
+function success(title: string, detail: string) {
   const id = nextId++;
-  toasts.value.push({ id, message, type: 'success' });
+  toasts.value.push({ id, title, detail, type: 'success' });
   setTimeout(() => removeToast(id), 4000);
 }
 
 /** Stays until closed: an error the user missed is an error they can't act on. */
-function error(message: string, action?: ToastAction) {
-  toasts.value = toasts.value.filter((t) => t.message !== message); // a retry that fails again replaces its toast
-  toasts.value.push({ id: nextId++, message, type: 'error', action });
+function error(title: string, detail: string, action?: ToastAction) {
+  toasts.value = toasts.value.filter((t) => t.title !== title); // a retry that fails again replaces its toast
+  toasts.value.push({ id: nextId++, title, detail, type: 'error', action });
 }
 
 export function useToast() {

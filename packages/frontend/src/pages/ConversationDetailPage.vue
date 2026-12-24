@@ -452,7 +452,7 @@ async function exportAs(ext: 'md' | 'json' | 'txt'): Promise<void> {
   try {
     await downloadFile(write(data.value), `${name}-${localDay(new Date())}.${ext}`);
   } catch {
-    toast.error("Couldn't save the export", { label: 'Try again', run: () => exportAs(ext) });
+    toast.error("Couldn't save the export", 'Choose another folder or try again.', { label: 'Try again', run: () => exportAs(ext) });
   }
 }
 </script>

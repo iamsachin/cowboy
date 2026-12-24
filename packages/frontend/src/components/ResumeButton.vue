@@ -42,9 +42,9 @@ load();
 async function copy() {
   try {
     await navigator.clipboard.writeText(command.value!);
-    toast.success('Command copied. Paste it in a terminal to continue.');
+    toast.success('Command copied', 'Paste it in a terminal to continue.');
   } catch {
-    toast.error(`Couldn't copy. Run this in a terminal: ${command.value}`);
+    toast.error("Couldn't copy the command", `Run this in a terminal: ${command.value}`);
   }
 }
 </script>

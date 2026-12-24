@@ -149,7 +149,7 @@ async function exportCsv() {
     const { rows }: ConversationListResponse = await res.json();
     await downloadFile(conversationsCsv(rows), `cowboy-${dateRange.value.from}-to-${dateRange.value.to}.csv`);
   } catch {
-    toast.error("Couldn't export the CSV file", { label: 'Try again', run: exportCsv });
+    toast.error("Couldn't export the CSV file", 'No file was saved.', { label: 'Try again', run: exportCsv });
   } finally {
     exporting.value = false;
   }

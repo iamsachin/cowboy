@@ -226,9 +226,9 @@ async function save() {
     const next = { claudeCodePath: form.value.claudeCodePath.trim(), claudeCodeEnabled: form.value.claudeCodeEnabled };
     await saveAgentSettings(next);
     form.value = next;
-    toast.success('Settings saved');
+    toast.success('Settings saved', next.claudeCodeEnabled ? `Logs are read from ${next.claudeCodePath}` : "Claude Code's logs are no longer read.");
   } catch {
-    toast.error("Couldn't save the settings", { label: 'Try again', run: save });
+    toast.error("Couldn't save the settings", 'Your changes are still on the page.', { label: 'Try again', run: save });
   } finally {
     saving.value = false;
   }
@@ -240,7 +240,7 @@ async function readAgain() {
   try {
     await readLogsAgain();
   } catch {
-    toast.error("Couldn't start reading the logs", { label: 'Try again', run: readAgain });
+    toast.error("Couldn't start reading the logs", 'Your data is as it was.', { label: 'Try again', run: readAgain });
   }
 }
 
@@ -251,9 +251,9 @@ async function deleteData(agent?: string) {
   deleting.value = true;
   try {
     await clearDatabase(agent);
-    toast.success(agent ? `${AGENT_LABELS[agent] ?? agent} data deleted` : 'All data deleted');
+    toast.success(agent ? `${AGENT_LABELS[agent] ?? agent} data deleted` : 'All data deleted', "Claude Code's own log files were left alone.");
   } catch {
-    toast.error("Couldn't delete the data"); // no "Try again": deleting needs the dialog
+    toast.error("Couldn't delete the data", 'Nothing was deleted.'); // no "Try again": deleting needs the dialog
   } finally {
     deleting.value = false;
   }

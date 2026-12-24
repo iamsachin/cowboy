@@ -38,10 +38,10 @@ async function checkForUpdates({ background = false } = {}): Promise<void> {
     update.value = await invoke<UpdateInfo | null>('check_update');
     dialogError.value = null;
     dialogOpen.value = update.value !== null;
-    if (!update.value && !background) success(`Cowboy ${current} is up to date`);
+    if (!update.value && !background) success('Cowboy is up to date', `Version ${current}`);
   } catch (e) {
     console.error('Update check failed:', e);
-    if (!background) error('Could not check for updates. Try again later.');
+    if (!background) error("Couldn't check for updates", 'Try again later.');
   } finally {
     checking.value = false;
   }

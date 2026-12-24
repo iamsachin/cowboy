@@ -14,7 +14,7 @@ export function useHiddenProjects() {
       if (!res.ok) throw new Error();
       await reload();
     } catch {
-      toast.error(`Couldn't ${hidden ? 'hide' : 'show'} ${project}`, { label: 'Try again', run: () => setHidden(project, hidden) });
+      toast.error(`Couldn't ${hidden ? 'hide' : 'show'} ${project}`, 'Your lists are as they were.', { label: 'Try again', run: () => setHidden(project, hidden) });
     }
   }
 

@@ -1,12 +1,19 @@
 <template>
   <div class="card bg-base-200">
     <LoadError v-if="error && !usage" class="px-4" what="usage" @retry="reload" />
-    <div v-else-if="!usage" class="flex justify-center py-10">
+    <div v-else-if="!usage || !checked" class="flex justify-center py-10">
       <span class="loading loading-spinner loading-md" role="status" aria-label="Loading usage"></span>
     </div>
     <div v-else class="card-body p-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <!-- Current 5-hour window -->
-      <section class="space-y-2">
+      <!-- Claude's own limits, or an estimate of the 5-hour window without them -->
+      <div v-if="limits.length" class="space-y-3">
+        <UsageLimits class="text-sm" :limits="limits" :updatedAt="updatedAt" :now="now" />
+        <p class="text-xs text-base-content/70">
+          <template v-if="usage.current">{{ formatCost(usage.current.cost) }} at API prices since {{ shortTime(usage.current.start) }}. </template>
+          <template v-if="usage.peakCost">Highest 5 hours in the last 30 days: {{ formatCost(usage.peakCost) }}.</template>
+        </p>
+      </div>
+      <section v-else class="space-y-2">
         <h2 class="font-semibold text-sm">Current 5-hour window</h2>
         <template v-if="usage.current">
           <p><span class="text-2xl font-bold">{{ formatCost(usage.current.cost) }}</span> so far</p>
@@ -74,10 +81,13 @@
 import { ref, computed, nextTick } from 'vue';
 import { monthPace, useBudget, useUsageWindow, WINDOW_MS } from '../composables/useUsageWindow';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
-import { formatSpan } from '../utils/dates';
+import { formatSpan, shortTime } from '../utils/dates';
+import { useLimits } from '../composables/useLimits';
 import LoadError from './LoadError.vue';
+import UsageLimits from './UsageLimits.vue';
 
 const { usage, error, reload, now } = useUsageWindow();
+const { limits, updatedAt, checked } = useLimits();
 const budget = useBudget();
 
 const over = computed(() => budget.value > 0 && (usage.value?.monthCost ?? 0) > budget.value);

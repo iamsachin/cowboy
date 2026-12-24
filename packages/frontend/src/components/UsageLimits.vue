@@ -1,10 +1,10 @@
 <template>
-  <section class="px-4 py-4">
+  <section>
     <div class="flex items-baseline justify-between gap-2">
-      <h2 class="text-[13px] font-semibold">Limits</h2>
+      <h2 class="font-semibold">Limits</h2>
       <span v-if="now - readAt > 5 * 60_000" class="text-xs text-base-content/70">Updated {{ relativeDate(updatedAt, now) }}</span>
     </div>
-    <div v-for="row in rows" :key="row.title + row.detail" class="mt-3.5 first-of-type:mt-3">
+    <div v-for="row in rows" :key="row.title + row.detail" class="mt-3.5">
       <div class="flex items-baseline justify-between gap-2 text-[13px]">
         <span class="truncate">{{ row.title }} <span class="text-xs text-base-content/70">{{ row.detail }}</span></span>
         <span class="font-semibold tabular-nums">{{ row.percent }}%</span>

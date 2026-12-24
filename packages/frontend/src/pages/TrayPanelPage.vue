@@ -18,7 +18,7 @@
           <LoadError v-if="todayError || error" class="px-3" what="today" @retry="retry" />
           <template v-else>
             <!-- Without Claude's own numbers, Cowboy's estimate of the 5-hour window -->
-            <TrayLimits v-if="currentLimits.length" :limits="currentLimits" :updatedAt="limits!.updatedAt!" :now="now" />
+            <UsageLimits v-if="limits.length" class="px-4 py-4 text-[13px]" :limits="limits" :updatedAt="updatedAt" :now="now" />
             <TrayWindow v-else-if="usage && limitsChecked" :usage="usage" :now="now" :running="running.length > 0" />
             <TrayDay v-if="today" :projects="today.projects" :now="now">
               <dl class="flex justify-between gap-2 mt-4">
@@ -92,12 +92,13 @@ import LoadError from '../components/LoadError.vue';
 import TrayChat from '../components/TrayChat.vue';
 import TrayConversationView from '../components/TrayConversationView.vue';
 import TrayDay from '../components/TrayDay.vue';
-import TrayLimits from '../components/TrayLimits.vue';
 import TrayWindow from '../components/TrayWindow.vue';
+import UsageLimits from '../components/UsageLimits.vue';
+import { useLimits } from '../composables/useLimits';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { useUsageWindow } from '../composables/useUsageWindow';
 import type { ConversationListResponse, OverviewStats } from '../types';
-import type { LimitsResponse, TodayResponse } from '../types/api';
+import type { TodayResponse } from '../types/api';
 import { cleanTitle } from '../utils/content-sanitizer';
 import { formatSpan, localDay } from '../utils/dates';
 import { formatCost } from '../utils/format-tokens';
@@ -122,12 +123,7 @@ const { data: today, error: todayError, reload: reloadToday } = useLiveFetch<Tod
   () => `/api/analytics/today?dayStart=${new Date(`${day.value}T00:00:00`).toISOString()}`,
 );
 
-const { data: limits, error: limitsError, refresh: refreshLimits } = useLiveFetch<LimitsResponse>(() => '/api/limits');
-const limitsTimer = setInterval(refreshLimits, 60_000); // the file changes without a live update
-onUnmounted(() => clearInterval(limitsTimer));
-const limitsChecked = computed(() => limits.value !== null || limitsError.value !== null);
-/** After its reset, the last known percentage says nothing any more. */
-const currentLimits = computed(() => (limits.value?.limits ?? []).filter((l) => Date.parse(l.resetsAt) > now.value));
+const { limits, updatedAt, checked: limitsChecked } = useLimits();
 
 function retry() {
   reload();

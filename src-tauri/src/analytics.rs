@@ -515,13 +515,7 @@ async fn tool_stats(
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let agent_condition = if agent.is_some() {
-                " AND conversations.agent = ?"
-            } else {
-                ""
-            };
-
-            let sql = format!(
+            let mut stmt = conn.prepare(
                 "SELECT
                     tool_calls.name,
                     COUNT(*) as total,
@@ -531,46 +525,24 @@ async fn tool_stats(
                     SUM(CASE WHEN tool_calls.status = 'rejected' THEN 1 ELSE 0 END) as rejected
                 FROM tool_calls
                 INNER JOIN conversations ON tool_calls.conversation_id = conversations.id
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
+                WHERE tool_calls.created_at >= ?1 AND tool_calls.created_at <= ?2
+                    AND (?3 IS NULL OR conversations.agent = ?3)
                 GROUP BY tool_calls.name
                 ORDER BY total DESC",
-                agent_condition
-            );
-
-            let mut stmt = conn.prepare(&sql)?;
-
-            let rows: Vec<ToolStatsRow> = if let Some(ref agent_val) = agent {
-                let mapped = stmt.query_map(params![from, to_inclusive, agent_val], |row| {
-                    Ok(ToolStatsRow {
-                        name: row.get(0)?,
-                        total: row.get(1)?,
-                        success: row.get(2)?,
-                        failure: row.get(3)?,
-                        unknown: row.get(4)?,
-                        rejected: row.get(5)?,
-                        avg_duration: None,
-                        p95_duration: None,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mapped = stmt.query_map(params![from, to_inclusive], |row| {
-                    Ok(ToolStatsRow {
-                        name: row.get(0)?,
-                        total: row.get(1)?,
-                        success: row.get(2)?,
-                        failure: row.get(3)?,
-                        unknown: row.get(4)?,
-                        rejected: row.get(5)?,
-                        avg_duration: None,
-                        p95_duration: None,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            };
-
-            Ok(rows)
+            )?;
+            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+                Ok(ToolStatsRow {
+                    name: row.get(0)?,
+                    total: row.get(1)?,
+                    success: row.get(2)?,
+                    failure: row.get(3)?,
+                    unknown: row.get(4)?,
+                    rejected: row.get(5)?,
+                    avg_duration: None,
+                    p95_duration: None,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
         })
         .await?;
 
@@ -970,6 +942,7 @@ mod tests {
             .call(move |conn| {
                 conn.execute("INSERT INTO conversations (id, agent, project, created_at, updated_at) VALUES ('c', 'claude-code', 'shop', ?1, ?2)", [&before, &after])?;
                 conn.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES ('m', 'c', 'assistant', ?1)", [&before])?;
+                conn.execute("INSERT INTO tool_calls (id, message_id, conversation_id, name, created_at) VALUES ('t', 'm', 'c', 'Bash', ?1)", [&after])?;
                 for (id, tokens, at) in [("1", 1000, &before), ("2", 3000, &after)] {
                     conn.execute(
                         "INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at) VALUES (?1, 'c', 'claude-opus-5-6', ?2, ?3)",
@@ -989,6 +962,8 @@ mod tests {
             assert_eq!((o.total_tokens, o.conversation_count), (tokens, conversations));
             let Json(p) = project_stats(State(state.clone()), Query(range(from, to))).await.ok().unwrap();
             assert_eq!((p.len(), p[0].total_tokens, p[0].conversation_count, p[0].total_cost), (1, tokens, conversations, o.estimated_cost));
+            let Json(tools) = tool_stats(State(state.clone()), Query(range(from, to))).await.ok().unwrap();
+            assert_eq!(tools.len(), usize::from(to == second.1)); // the tool ran after midnight
             costs.push(o.estimated_cost);
         }
         assert!(costs[0] > 0.0 && (costs[0] + costs[1] - costs[2]).abs() < 1e-9);

@@ -1,8 +1,8 @@
 use axum::{extract::Query, extract::State, routing::get, Json, Router};
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
-use tokio_rusqlite::params;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tokio_rusqlite::{params, rusqlite::Row};
 
 use crate::error::AppError;
 use crate::extractors::{local_day_bounds, DateRangeParams};
@@ -58,7 +58,7 @@ struct OverviewTrends {
     active_days_trend: Option<f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct TimeSeriesPoint {
     period: String,
@@ -98,7 +98,7 @@ struct HeatmapDay {
     count: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct ProjectStatsRow {
     project: String,
@@ -182,6 +182,58 @@ impl TopSubagentParams {
 
 // ── Helper Functions ──────────────────────────────────────────────────
 
+/// Tokens and costs count on the day they were used. Params: from, to, agent or NULL.
+const USED_IN_RANGE: &str = "FROM token_usage
+    INNER JOIN conversations ON token_usage.conversation_id = conversations.id
+    WHERE token_usage.created_at >= ?1 AND token_usage.created_at <= ?2
+        AND (?3 IS NULL OR conversations.agent = ?3)";
+
+/// Conversations count once, on the day they started. Same params.
+const STARTED_IN_RANGE: &str = "FROM conversations
+    WHERE conversations.created_at >= ?1 AND conversations.created_at <= ?2
+        AND (?3 IS NULL OR conversations.agent = ?3)";
+
+const WITH_ANSWER: &str = "AND EXISTS (SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id AND messages.role = 'assistant')";
+
+/// Read back with `ModelUsage::read`.
+const USAGE_SUMS: &str = "token_usage.model,
+    COALESCE(SUM(token_usage.input_tokens), 0),
+    COALESCE(SUM(token_usage.output_tokens), 0),
+    COALESCE(SUM(token_usage.cache_read_tokens), 0),
+    COALESCE(SUM(token_usage.cache_creation_tokens), 0),
+    COALESCE(SUM(token_usage.cache_creation_1h_tokens), 0)";
+
+struct ModelUsage {
+    model: String,
+    input: i64,
+    output: i64,
+    cache_read: i64,
+    cache_creation: i64,
+    cache_creation_1h: i64,
+}
+
+impl ModelUsage {
+    /// `USAGE_SUMS` starting at column `at`
+    fn read(row: &Row, at: usize) -> Result<Self, tokio_rusqlite::rusqlite::Error> {
+        Ok(Self {
+            model: row.get(at)?,
+            input: row.get(at + 1)?,
+            output: row.get(at + 2)?,
+            cache_read: row.get(at + 3)?,
+            cache_creation: row.get(at + 4)?,
+            cache_creation_1h: row.get(at + 5)?,
+        })
+    }
+
+    fn tokens(&self) -> i64 {
+        self.input + self.output + self.cache_read + self.cache_creation
+    }
+
+    fn cost(&self) -> Option<pricing::CostResult> {
+        pricing::calculate_cost(&self.model, self.input, self.output, self.cache_read, self.cache_creation, self.cache_creation_1h)
+    }
+}
+
 fn auto_granularity(from: &str, to: &str) -> &'static str {
     let from_date = chrono::NaiveDate::parse_from_str(from, "%Y-%m-%d").unwrap_or_default();
     let to_date = chrono::NaiveDate::parse_from_str(to, "%Y-%m-%d").unwrap_or_default();
@@ -205,6 +257,7 @@ fn compute_trend(current: f64, prior: f64) -> Option<f64> {
 
 // ── Period Stats (used by overview) ───────────────────────────────────
 
+#[derive(Default)]
 struct PeriodStats {
     total_input: i64,
     total_output: i64,
@@ -232,177 +285,32 @@ async fn compute_period_stats(
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
 
-            // Build the agent condition
-            let agent_condition = if agent.is_some() {
-                " AND conversations.agent = ?"
-            } else {
-                ""
-            };
-
-            // 1. Token totals
-            let token_sql = format!(
-                "SELECT
-                    COALESCE(SUM(token_usage.input_tokens), 0),
-                    COALESCE(SUM(token_usage.output_tokens), 0),
-                    COALESCE(SUM(token_usage.cache_read_tokens), 0),
-                    COALESCE(SUM(token_usage.cache_creation_tokens), 0)
-                FROM token_usage
-                INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}",
-                agent_condition
-            );
-
-            let total_input: i64;
-            let total_output: i64;
-            let total_cache_read: i64;
-            let total_cache_creation: i64;
-
-            if let Some(ref agent_val) = agent {
-                let mut stmt = conn.prepare(&token_sql)?;
-                let row = stmt.query_row(
-                    params![from, to_inclusive, agent_val],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                            row.get::<_, i64>(3)?,
-                        ))
-                    },
-                )?;
-                total_input = row.0;
-                total_output = row.1;
-                total_cache_read = row.2;
-                total_cache_creation = row.3;
-            } else {
-                let mut stmt = conn.prepare(&token_sql)?;
-                let row = stmt.query_row(
-                    params![from, to_inclusive],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                            row.get::<_, i64>(3)?,
-                        ))
-                    },
-                )?;
-                total_input = row.0;
-                total_output = row.1;
-                total_cache_read = row.2;
-                total_cache_creation = row.3;
-            }
-
-            // 2. Conversation count (with assistant messages)
-            let conv_sql = format!(
-                "SELECT COUNT(*) FROM conversations
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
-                    AND EXISTS (SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id AND messages.role = 'assistant')",
-                agent_condition
-            );
-
-            let conversation_count: i64 = if let Some(ref agent_val) = agent {
-                let mut stmt = conn.prepare(&conv_sql)?;
-                stmt.query_row(params![from, to_inclusive, agent_val], |row| row.get(0))?
-            } else {
-                let mut stmt = conn.prepare(&conv_sql)?;
-                stmt.query_row(params![from, to_inclusive], |row| row.get(0))?
-            };
-
-            // 3. Active days
-            let days_sql = format!(
-                "SELECT COUNT(DISTINCT date(conversations.created_at, 'localtime')) FROM conversations
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
-                    AND EXISTS (SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id AND messages.role = 'assistant')",
-                agent_condition
-            );
-
-            let active_days: i64 = if let Some(ref agent_val) = agent {
-                let mut stmt = conn.prepare(&days_sql)?;
-                stmt.query_row(params![from, to_inclusive, agent_val], |row| row.get(0))?
-            } else {
-                let mut stmt = conn.prepare(&days_sql)?;
-                stmt.query_row(params![from, to_inclusive], |row| row.get(0))?
-            };
-
-            // 4. Per-model tokens for cost calculation
-            let cost_sql = format!(
-                "SELECT token_usage.model,
-                    SUM(token_usage.input_tokens),
-                    SUM(token_usage.output_tokens),
-                    SUM(token_usage.cache_read_tokens),
-                    SUM(token_usage.cache_creation_tokens),
-                    SUM(token_usage.cache_creation_1h_tokens)
-                FROM token_usage
-                INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
-                GROUP BY token_usage.conversation_id, token_usage.model",
-                agent_condition
-            );
-
-            let mut estimated_cost = 0.0_f64;
-            let mut total_savings = 0.0_f64;
-            let mut unpriced_models = BTreeSet::new();
-
-            if let Some(ref agent_val) = agent {
-                let mut stmt = conn.prepare(&cost_sql)?;
-                let rows = stmt.query_map(params![from, to_inclusive, agent_val], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                })?;
-                for row_result in rows {
-                    let (model, inp, outp, cr, cc, cc1h) = row_result?;
-                    if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h) {
-                        estimated_cost += cost_result.cost;
-                        total_savings += cost_result.savings;
-                    } else if inp + outp + cr + cc > 0 {
-                        unpriced_models.insert(model);
-                    }
-                }
-            } else {
-                let mut stmt = conn.prepare(&cost_sql)?;
-                let rows = stmt.query_map(params![from, to_inclusive], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                })?;
-                for row_result in rows {
-                    let (model, inp, outp, cr, cc, cc1h) = row_result?;
-                    if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h) {
-                        estimated_cost += cost_result.cost;
-                        total_savings += cost_result.savings;
-                    } else if inp + outp + cr + cc > 0 {
-                        unpriced_models.insert(model);
-                    }
+            let mut stats = PeriodStats::default();
+            let mut stmt = conn.prepare(&format!("SELECT {USAGE_SUMS} {USED_IN_RANGE} GROUP BY token_usage.model"))?;
+            for usage in stmt.query_map(params![from, to_inclusive, agent], |row| ModelUsage::read(row, 0))? {
+                let usage = usage?;
+                stats.total_input += usage.input;
+                stats.total_output += usage.output;
+                stats.total_cache_read += usage.cache_read;
+                stats.total_cache_creation += usage.cache_creation;
+                if let Some(cost) = usage.cost() {
+                    stats.estimated_cost += cost.cost;
+                    stats.total_savings += cost.savings;
+                } else if usage.tokens() > 0 {
+                    stats.unpriced_models.insert(usage.model);
                 }
             }
-
-            Ok(PeriodStats {
-                total_input,
-                total_output,
-                total_cache_read,
-                total_cache_creation,
-                estimated_cost,
-                total_savings,
-                unpriced_models,
-                conversation_count,
-                active_days,
-            })
+            stats.active_days = conn.query_row(
+                &format!("SELECT COUNT(DISTINCT date(token_usage.created_at, 'localtime')) {USED_IN_RANGE}"),
+                params![from, to_inclusive, agent],
+                |row| row.get(0),
+            )?;
+            stats.conversation_count = conn.query_row(
+                &format!("SELECT COUNT(*) {STARTED_IN_RANGE} {WITH_ANSWER}"),
+                params![from, to_inclusive, agent],
+                |row| row.get(0),
+            )?;
+            Ok(stats)
         })
         .await?;
 
@@ -475,10 +383,10 @@ async fn timeseries(
         .unwrap_or_else(|| auto_granularity(&from, &to));
 
     // A week is named by its Monday
-    let period_sql = match granularity {
-        "daily" => "date(conversations.created_at, 'localtime')",
-        "weekly" => "date(conversations.created_at, 'localtime', 'weekday 0', '-6 days')",
-        _ => "strftime('%Y-%m', conversations.created_at, 'localtime')",
+    let period_of = match granularity {
+        "daily" => |column: &str| format!("date({column}, 'localtime')"),
+        "weekly" => |column: &str| format!("date({column}, 'localtime', 'weekday 0', '-6 days')"),
+        _ => |column: &str| format!("strftime('%Y-%m', {column}, 'localtime')"),
     };
 
     let from_c = from.clone();
@@ -489,90 +397,36 @@ async fn timeseries(
         .db
         .call(move |conn| {
             let (from_c, to_inclusive) = local_day_bounds(&from_c, &to_c);
-            let agent_condition = if agent.is_some() {
-                " AND conversations.agent = ?"
-            } else {
-                ""
-            };
+            let mut points: BTreeMap<String, TimeSeriesPoint> = BTreeMap::new();
 
-            let sql = format!(
-                "SELECT
-                    {} as period,
-                    token_usage.model,
-                    SUM(token_usage.input_tokens) as input_tokens,
-                    SUM(token_usage.output_tokens) as output_tokens,
-                    SUM(token_usage.cache_read_tokens) as cache_read_tokens,
-                    SUM(token_usage.cache_creation_tokens) as cache_creation_tokens,
-                    COUNT(DISTINCT token_usage.conversation_id) as conversation_count,
-                    SUM(token_usage.cache_creation_1h_tokens)
-                FROM token_usage
-                INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
-                GROUP BY period, token_usage.model
-                ORDER BY period",
-                period_sql, agent_condition
-            );
-
-            let mut stmt = conn.prepare(&sql)?;
-
-            let rows: Vec<(String, String, i64, i64, i64, i64, i64, i64)> = if let Some(ref agent_val) = agent {
-                let mapped = stmt.query_map(params![from_c, to_inclusive, agent_val], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, i64>(7)?,
-                    ))
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mapped = stmt.query_map(params![from_c, to_inclusive], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, i64>(7)?,
-                    ))
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            };
-
-            // Aggregate per-model rows into per-period rows
-            let mut period_map: HashMap<String, TimeSeriesPoint> = HashMap::new();
-
-            for (period, model, inp, outp, cr, cc, conv_count, cc1h) in rows {
-                let cost_result = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h);
-                let cost = cost_result.map(|c| c.cost).unwrap_or(0.0);
-
-                let entry = period_map.entry(period.clone()).or_insert(TimeSeriesPoint {
-                    period,
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    cache_read_tokens: 0,
-                    cache_creation_tokens: 0,
-                    cost: 0.0,
-                    conversation_count: 0,
-                });
-                entry.input_tokens += inp;
-                entry.output_tokens += outp;
-                entry.cache_read_tokens += cr;
-                entry.cache_creation_tokens += cc;
-                entry.cost += cost;
-                entry.conversation_count += conv_count;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {} as period, {USAGE_SUMS} {USED_IN_RANGE} GROUP BY period, token_usage.model",
+                period_of("token_usage.created_at")
+            ))?;
+            let rows = stmt.query_map(params![from_c, to_inclusive, agent], |row| {
+                Ok((row.get::<_, String>(0)?, ModelUsage::read(row, 1)?))
+            })?;
+            for row in rows {
+                let (period, usage) = row?;
+                let point = points.entry(period).or_default();
+                point.input_tokens += usage.input;
+                point.output_tokens += usage.output;
+                point.cache_read_tokens += usage.cache_read;
+                point.cache_creation_tokens += usage.cache_creation;
+                point.cost += usage.cost().map_or(0.0, |c| c.cost);
             }
 
-            let mut result: Vec<TimeSeriesPoint> = period_map.into_values().collect();
-            result.sort_by(|a, b| a.period.cmp(&b.period));
-            Ok(result)
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {} as period, COUNT(*) {STARTED_IN_RANGE} {WITH_ANSWER} GROUP BY period",
+                period_of("conversations.created_at")
+            ))?;
+            let rows = stmt.query_map(params![from_c, to_inclusive, agent], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+            for row in rows {
+                let (period, count) = row?;
+                points.entry(period).or_default().conversation_count = count;
+            }
+
+            Ok(points.into_iter().map(|(period, point)| TimeSeriesPoint { period, ..point }).collect::<Vec<_>>())
         })
         .await?;
 
@@ -590,50 +444,20 @@ async fn model_distribution(
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let agent_condition = if agent.is_some() {
-                " AND conversations.agent = ?"
-            } else {
-                ""
-            };
-
-            let sql = format!(
+            let mut stmt = conn.prepare(&format!(
                 "SELECT
                     token_usage.model,
-                    COUNT(DISTINCT token_usage.conversation_id) as count,
+                    COUNT(DISTINCT token_usage.conversation_id),
                     COALESCE(SUM(token_usage.input_tokens) + SUM(token_usage.output_tokens) + SUM(token_usage.cache_read_tokens) + SUM(token_usage.cache_creation_tokens), 0) as total_tokens
-                FROM token_usage
-                INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
+                {USED_IN_RANGE}
                     AND token_usage.model != '<synthetic>'
                 GROUP BY token_usage.model
-                ORDER BY total_tokens DESC",
-                agent_condition
-            );
-
-            let mut stmt = conn.prepare(&sql)?;
-
-            let rows: Vec<ModelDistributionEntry> = if let Some(ref agent_val) = agent {
-                let mapped = stmt.query_map(params![from, to_inclusive, agent_val], |row| {
-                    Ok(ModelDistributionEntry {
-                        model: row.get(0)?,
-                        count: row.get(1)?,
-                        total_tokens: row.get(2)?,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mapped = stmt.query_map(params![from, to_inclusive], |row| {
-                    Ok(ModelDistributionEntry {
-                        model: row.get(0)?,
-                        count: row.get(1)?,
-                        total_tokens: row.get(2)?,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            };
-
-            Ok(rows)
+                ORDER BY total_tokens DESC"
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+                Ok(ModelDistributionEntry { model: row.get(0)?, count: row.get(1)?, total_tokens: row.get(2)? })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
         })
         .await?;
 
@@ -766,45 +590,16 @@ async fn heatmap(
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let agent_condition = if agent.is_some() {
-                " AND conversations.agent = ?"
-            } else {
-                ""
-            };
-
-            let sql = format!(
-                "SELECT
-                    date(conversations.created_at, 'localtime') as date,
-                    COUNT(*) as count
-                FROM conversations
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
+            let mut stmt = conn.prepare(&format!(
+                "SELECT date(token_usage.created_at, 'localtime') as date, COUNT(DISTINCT token_usage.conversation_id)
+                {USED_IN_RANGE}
                 GROUP BY date
-                ORDER BY date",
-                agent_condition
-            );
-
-            let mut stmt = conn.prepare(&sql)?;
-
-            let rows: Vec<HeatmapDay> = if let Some(ref agent_val) = agent {
-                let mapped = stmt.query_map(params![from, to_inclusive, agent_val], |row| {
-                    Ok(HeatmapDay {
-                        date: row.get(0)?,
-                        count: row.get(1)?,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mapped = stmt.query_map(params![from, to_inclusive], |row| {
-                    Ok(HeatmapDay {
-                        date: row.get(0)?,
-                        count: row.get(1)?,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            };
-
-            Ok(rows)
+                ORDER BY date"
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+                Ok(HeatmapDay { date: row.get(0)?, count: row.get(1)? })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
         })
         .await?;
 
@@ -824,284 +619,52 @@ async fn project_stats(
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let agent_condition = if agent.is_some() {
-                " AND conversations.agent = ?"
-            } else {
-                ""
-            };
+            let mut projects: HashMap<Option<String>, ProjectStatsRow> = HashMap::new();
 
-            // Main query: per-project aggregation
-            let main_sql = format!(
-                "SELECT
-                    conversations.project,
-                    COUNT(DISTINCT conversations.id) as conversation_count,
-                    MAX(conversations.created_at) as last_active,
-                    COALESCE(SUM(token_usage.input_tokens), 0) as total_input,
-                    COALESCE(SUM(token_usage.output_tokens), 0) as total_output,
-                    COALESCE(SUM(token_usage.cache_read_tokens), 0) as total_cache_read,
-                    COALESCE(SUM(token_usage.cache_creation_tokens), 0) as total_cache_creation
-                FROM conversations
-                LEFT JOIN token_usage ON token_usage.conversation_id = conversations.id
-                WHERE conversations.created_at >= ?1
-                    AND conversations.created_at <= ?2{}
-                GROUP BY conversations.project
-                ORDER BY conversation_count DESC",
-                agent_condition
-            );
-
-            let mut main_stmt = conn.prepare(&main_sql)?;
-
-            struct ProjectRow {
-                project: Option<String>,
-                conversation_count: i64,
-                last_active: String,
-                total_input: i64,
-                total_output: i64,
-                total_cache_read: i64,
-                total_cache_creation: i64,
+            let mut stmt = conn.prepare(&format!(
+                "SELECT conversations.project, COUNT(DISTINCT token_usage.conversation_id), MAX(token_usage.created_at), {USAGE_SUMS}
+                {USED_IN_RANGE}
+                GROUP BY conversations.project, token_usage.model"
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?, ModelUsage::read(row, 3)?))
+            })?;
+            for row in rows {
+                let (project, count, last_used, usage) = row?;
+                let stats = projects.entry(project).or_default();
+                stats.total_input += usage.input;
+                stats.total_output += usage.output;
+                stats.total_cache_read += usage.cache_read;
+                stats.total_cache_creation += usage.cache_creation;
+                stats.total_tokens += usage.tokens();
+                stats.total_cost += usage.cost().map_or(0.0, |c| c.cost);
+                stats.last_active = last_used.max(std::mem::take(&mut stats.last_active));
+                stats.top_models.push(ProjectModelEntry { model: usage.model, count });
             }
 
-            let project_rows: Vec<ProjectRow> = if let Some(ref agent_val) = agent {
-                let mapped = main_stmt.query_map(params![from, to_inclusive, agent_val], |row| {
-                    Ok(ProjectRow {
-                        project: row.get(0)?,
-                        conversation_count: row.get(1)?,
-                        last_active: row.get(2)?,
-                        total_input: row.get(3)?,
-                        total_output: row.get(4)?,
-                        total_cache_read: row.get(5)?,
-                        total_cache_creation: row.get(6)?,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mapped = main_stmt.query_map(params![from, to_inclusive], |row| {
-                    Ok(ProjectRow {
-                        project: row.get(0)?,
-                        conversation_count: row.get(1)?,
-                        last_active: row.get(2)?,
-                        total_input: row.get(3)?,
-                        total_output: row.get(4)?,
-                        total_cache_read: row.get(5)?,
-                        total_cache_creation: row.get(6)?,
-                    })
-                })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            };
-
-            // For each project, get per-model cost and top models
-            let mut results: Vec<ProjectStatsRow> = Vec::new();
-
-            for pr in &project_rows {
-                let project_name = pr.project.as_deref().unwrap_or("Unknown");
-
-                // Per-model tokens for cost calculation
-                let cost_sql = if pr.project.is_some() {
-                    format!(
-                        "SELECT token_usage.model,
-                            SUM(token_usage.input_tokens),
-                            SUM(token_usage.output_tokens),
-                            SUM(token_usage.cache_read_tokens),
-                            SUM(token_usage.cache_creation_tokens),
-                    SUM(token_usage.cache_creation_1h_tokens)
-                        FROM token_usage
-                        INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                        WHERE conversations.created_at >= ?1
-                            AND conversations.created_at <= ?2{}
-                            AND conversations.project = ?{}
-                        GROUP BY token_usage.model",
-                        agent_condition,
-                        if agent.is_some() { "4" } else { "3" }
-                    )
-                } else {
-                    format!(
-                        "SELECT token_usage.model,
-                            SUM(token_usage.input_tokens),
-                            SUM(token_usage.output_tokens),
-                            SUM(token_usage.cache_read_tokens),
-                            SUM(token_usage.cache_creation_tokens),
-                    SUM(token_usage.cache_creation_1h_tokens)
-                        FROM token_usage
-                        INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                        WHERE conversations.created_at >= ?1
-                            AND conversations.created_at <= ?2{}
-                            AND conversations.project IS NULL
-                        GROUP BY token_usage.model",
-                        agent_condition
-                    )
-                };
-
-                let mut total_cost = 0.0_f64;
-                {
-                    let mut cost_stmt = conn.prepare(&cost_sql)?;
-                    let cost_rows: Vec<(String, i64, i64, i64, i64, i64)> = if pr.project.is_some() {
-                        if let Some(ref agent_val) = agent {
-                            let mapped = cost_stmt.query_map(
-                                params![from, to_inclusive, agent_val, pr.project.as_ref().unwrap()],
-                                |row| {
-                                    Ok((
-                                        row.get::<_, String>(0)?,
-                                        row.get::<_, i64>(1)?,
-                                        row.get::<_, i64>(2)?,
-                                        row.get::<_, i64>(3)?,
-                                        row.get::<_, i64>(4)?,
-                                        row.get::<_, i64>(5)?,
-                                    ))
-                                },
-                            )?;
-                            mapped.collect::<Result<Vec<_>, _>>()?
-                        } else {
-                            let mapped = cost_stmt.query_map(
-                                params![from, to_inclusive, pr.project.as_ref().unwrap()],
-                                |row| {
-                                    Ok((
-                                        row.get::<_, String>(0)?,
-                                        row.get::<_, i64>(1)?,
-                                        row.get::<_, i64>(2)?,
-                                        row.get::<_, i64>(3)?,
-                                        row.get::<_, i64>(4)?,
-                                        row.get::<_, i64>(5)?,
-                                    ))
-                                },
-                            )?;
-                            mapped.collect::<Result<Vec<_>, _>>()?
-                        }
-                    } else if let Some(ref agent_val) = agent {
-                        let mapped = cost_stmt.query_map(
-                            params![from, to_inclusive, agent_val],
-                            |row| {
-                                Ok((
-                                    row.get::<_, String>(0)?,
-                                    row.get::<_, i64>(1)?,
-                                    row.get::<_, i64>(2)?,
-                                    row.get::<_, i64>(3)?,
-                                    row.get::<_, i64>(4)?,
-                                    row.get::<_, i64>(5)?,
-                                ))
-                            },
-                        )?;
-                        mapped.collect::<Result<Vec<_>, _>>()?
-                    } else {
-                        let mapped = cost_stmt.query_map(
-                            params![from, to_inclusive],
-                            |row| {
-                                Ok((
-                                    row.get::<_, String>(0)?,
-                                    row.get::<_, i64>(1)?,
-                                    row.get::<_, i64>(2)?,
-                                    row.get::<_, i64>(3)?,
-                                    row.get::<_, i64>(4)?,
-                                    row.get::<_, i64>(5)?,
-                                ))
-                            },
-                        )?;
-                        mapped.collect::<Result<Vec<_>, _>>()?
-                    };
-
-                    for (model, inp, outp, cr, cc, cc1h) in cost_rows {
-                        if let Some(cost_result) = pricing::calculate_cost(&model, inp, outp, cr, cc, cc1h) {
-                            total_cost += cost_result.cost;
-                        }
-                    }
-                }
-
-                // Top models per project
-                let top_models_sql = if pr.project.is_some() {
-                    format!(
-                        "SELECT token_usage.model,
-                            COUNT(DISTINCT token_usage.conversation_id) as count
-                        FROM token_usage
-                        INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                        WHERE conversations.created_at >= ?1
-                            AND conversations.created_at <= ?2{}
-                            AND conversations.project = ?{}
-                        GROUP BY token_usage.model
-                        ORDER BY count DESC",
-                        agent_condition,
-                        if agent.is_some() { "4" } else { "3" }
-                    )
-                } else {
-                    format!(
-                        "SELECT token_usage.model,
-                            COUNT(DISTINCT token_usage.conversation_id) as count
-                        FROM token_usage
-                        INNER JOIN conversations ON token_usage.conversation_id = conversations.id
-                        WHERE conversations.created_at >= ?1
-                            AND conversations.created_at <= ?2{}
-                            AND conversations.project IS NULL
-                        GROUP BY token_usage.model
-                        ORDER BY count DESC",
-                        agent_condition
-                    )
-                };
-
-                let top_models: Vec<ProjectModelEntry> = {
-                    let mut tm_stmt = conn.prepare(&top_models_sql)?;
-                    let tm_rows: Vec<ProjectModelEntry> = if pr.project.is_some() {
-                        if let Some(ref agent_val) = agent {
-                            let mapped = tm_stmt.query_map(
-                                params![from, to_inclusive, agent_val, pr.project.as_ref().unwrap()],
-                                |row| {
-                                    Ok(ProjectModelEntry {
-                                        model: row.get(0)?,
-                                        count: row.get(1)?,
-                                    })
-                                },
-                            )?;
-                            mapped.collect::<Result<Vec<_>, _>>()?
-                        } else {
-                            let mapped = tm_stmt.query_map(
-                                params![from, to_inclusive, pr.project.as_ref().unwrap()],
-                                |row| {
-                                    Ok(ProjectModelEntry {
-                                        model: row.get(0)?,
-                                        count: row.get(1)?,
-                                    })
-                                },
-                            )?;
-                            mapped.collect::<Result<Vec<_>, _>>()?
-                        }
-                    } else if let Some(ref agent_val) = agent {
-                        let mapped = tm_stmt.query_map(
-                            params![from, to_inclusive, agent_val],
-                            |row| {
-                                Ok(ProjectModelEntry {
-                                    model: row.get(0)?,
-                                    count: row.get(1)?,
-                                })
-                            },
-                        )?;
-                        mapped.collect::<Result<Vec<_>, _>>()?
-                    } else {
-                        let mapped = tm_stmt.query_map(
-                            params![from, to_inclusive],
-                            |row| {
-                                Ok(ProjectModelEntry {
-                                    model: row.get(0)?,
-                                    count: row.get(1)?,
-                                })
-                            },
-                        )?;
-                        mapped.collect::<Result<Vec<_>, _>>()?
-                    };
-                    tm_rows
-                };
-
-                results.push(ProjectStatsRow {
-                    project: project_name.to_string(),
-                    conversation_count: pr.conversation_count,
-                    last_active: pr.last_active.clone(),
-                    total_tokens: pr.total_input + pr.total_output + pr.total_cache_read + pr.total_cache_creation,
-                    total_cost,
-                    total_input: pr.total_input,
-                    total_output: pr.total_output,
-                    total_cache_read: pr.total_cache_read,
-                    total_cache_creation: pr.total_cache_creation,
-                    top_models,
-                });
+            let mut stmt = conn.prepare(&format!(
+                "SELECT conversations.project, COUNT(*), MAX(conversations.created_at) {STARTED_IN_RANGE} GROUP BY conversations.project"
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+            })?;
+            for row in rows {
+                let (project, count, last_started) = row?;
+                let stats = projects.entry(project).or_default();
+                stats.conversation_count = count;
+                stats.last_active = last_started.max(std::mem::take(&mut stats.last_active));
             }
 
-            Ok(results)
+            let mut rows: Vec<_> = projects
+                .into_iter()
+                .map(|(project, mut stats)| {
+                    stats.project = project.unwrap_or_else(|| "Unknown".to_string());
+                    stats.top_models.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.model.cmp(&b.model)));
+                    stats
+                })
+                .collect();
+            rows.sort_by(|a, b| b.conversation_count.cmp(&a.conversation_count).then_with(|| a.project.cmp(&b.project)));
+            Ok(rows)
         })
         .await?;
 
@@ -1387,5 +950,59 @@ mod tests {
         assert_eq!(got, [(at("09:00:00"), 3.0), (at("14:00:00"), 4.0), (at("22:00:00"), 8.0)]);
         assert_eq!(windows[0].end, at("14:00:00"));
         assert_eq!(windows[0].tokens, 20);
+    }
+
+    #[tokio::test]
+    async fn usage_counts_on_its_own_day_and_conversations_on_their_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let state: AppState = std::sync::Arc::new(crate::server::AppStateInner {
+            db: crate::db::init_database(dir.path().join("test.db")).await.unwrap(),
+            tx: tokio::sync::broadcast::channel(16).0,
+            watcher: tokio::sync::Mutex::new(None),
+            ingestion_status: crate::ingestion::new_shared_status(),
+        });
+        // One conversation, 10 minutes before and after midnight on this Mac
+        let at = |day, h, m| chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 3, day, h, m, 0).unwrap()
+            .with_timezone(&Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let (before, after) = (at(10, 23, 50), at(11, 0, 10));
+        state
+            .db
+            .call(move |conn| {
+                conn.execute("INSERT INTO conversations (id, agent, project, created_at, updated_at) VALUES ('c', 'claude-code', 'shop', ?1, ?2)", [&before, &after])?;
+                conn.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES ('m', 'c', 'assistant', ?1)", [&before])?;
+                for (id, tokens, at) in [("1", 1000, &before), ("2", 3000, &after)] {
+                    conn.execute(
+                        "INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at) VALUES (?1, 'c', 'claude-opus-5-6', ?2, ?3)",
+                        params![id, tokens, at],
+                    )?;
+                }
+                Ok::<_, tokio_rusqlite::rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+
+        let range = |from: &str, to: &str| DateRangeParams { from: Some(from.into()), to: Some(to.into()), agent: None };
+        let (first, second) = (("2026-03-10", "2026-03-10"), ("2026-03-11", "2026-03-11"));
+        let mut costs = vec![];
+        for ((from, to), tokens, conversations) in [(first, 1000, 1), (second, 3000, 0), ((first.0, second.1), 4000, 1)] {
+            let Json(o) = overview(State(state.clone()), Query(range(from, to))).await.ok().unwrap();
+            assert_eq!((o.total_tokens, o.conversation_count), (tokens, conversations));
+            let Json(p) = project_stats(State(state.clone()), Query(range(from, to))).await.ok().unwrap();
+            assert_eq!((p.len(), p[0].total_tokens, p[0].conversation_count, p[0].total_cost), (1, tokens, conversations, o.estimated_cost));
+            costs.push(o.estimated_cost);
+        }
+        assert!(costs[0] > 0.0 && (costs[0] + costs[1] - costs[2]).abs() < 1e-9);
+
+        let params = TimeSeriesParams { from: Some(first.0.into()), to: Some(second.1.into()), agent: Some("claude-code".into()), granularity: Some("daily".into()) };
+        let Json(series) = timeseries(State(state.clone()), Query(params)).await.ok().unwrap();
+        let got: Vec<_> = series.iter().map(|p| (p.period.as_str(), p.output_tokens, p.conversation_count)).collect();
+        assert_eq!(got, [("2026-03-10", 1000, 1), ("2026-03-11", 3000, 0)]);
+
+        let Json(days) = heatmap(State(state.clone()), Query(range(first.0, second.1))).await.ok().unwrap();
+        assert_eq!(days.iter().map(|d| (d.date.as_str(), d.count)).collect::<Vec<_>>(), [("2026-03-10", 1), ("2026-03-11", 1)]);
+
+        let other = DateRangeParams { agent: Some("codex".into()), ..range(first.0, second.1) };
+        let Json(o) = overview(State(state), Query(other)).await.ok().unwrap();
+        assert_eq!((o.total_tokens, o.conversation_count, o.active_days), (0, 0, 0));
     }
 }

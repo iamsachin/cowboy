@@ -62,6 +62,10 @@
       />
     </div>
 
+    <p v-if="stats && !isEmpty" class="text-xs text-base-content/70">
+      Tokens and costs are counted on the day they were used, conversations on the day they started.
+    </p>
+
     <!-- Not about the chosen dates, so it stays when they are empty -->
     <UsageWindowCard />
 
@@ -138,7 +142,7 @@ const { preset, isCustom, customFrom, customTo, setPreset } = useDateRange();
 const { overview, timeseries, models, granularity } = useAnalytics();
 
 const stats = overview.data;
-const isEmpty = computed(() => stats.value?.conversationCount === 0);
+const isEmpty = computed(() => stats.value?.conversationCount === 0 && stats.value.totalTokens === 0);
 const series = computed(() => ({
   data: timeseries.data.value,
   granularity: granularity.value,

@@ -26,6 +26,12 @@
   --chart-input-fill: oklch(0.75 0.15 230 / 0.2);
   --chart-output-border: oklch(0.70 0.17 300);
   --chart-output-fill: oklch(0.70 0.17 300 / 0.2);
+
+  /* Projects in a chart: checked together for colour blindness, so change them as a set */
+  --chart-project-1: #338ced;
+  --chart-project-2: #e76624;
+  --chart-project-3: #00a888;
+  --chart-project-other: #777777;
 }
 
 /* Primary is tuned as a button fill; as text on dark it needs to be lighter */
@@ -90,6 +96,10 @@
   --chart-input-fill: oklch(0.55 0.18 230 / 0.15);
   --chart-output-border: oklch(0.50 0.20 300);
   --chart-output-fill: oklch(0.50 0.20 300 / 0.15);
+  --chart-project-1: #257de0;
+  --chart-project-2: #d9571a;
+  --chart-project-3: #00917a;
+  --chart-project-other: #858585;
 }
 
 [data-theme="emerald"] tr.sub-row {

@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
-import type { ToolStatsRow, HeatmapDay, ProjectStatsRow } from '../types';
+import { autoGranularity } from '../types';
+import type { ToolStatsRow, HeatmapDay, HourCount, ProjectCostPoint, ProjectStatsRow } from '../types';
 import { addDays, localDay } from '../utils/dates';
 import { useDateRange } from './useDateRange';
 import { useLiveFetch } from './useLiveFetch';
@@ -15,13 +16,17 @@ export function useAdvancedAnalytics() {
   const now = useNow();
   const agent = computed(() => (selectedAgent.value ? `&agent=${encodeURIComponent(selectedAgent.value)}` : ''));
   const query = computed(() => `from=${dateRange.value.from}&to=${dateRange.value.to}${agent.value}`);
+  const granularity = computed(() => autoGranularity(dateRange.value.from, dateRange.value.to));
   const today = computed(() => localDay(new Date(now.value)));
 
   return {
     selectedAgent,
     query,
+    granularity,
     toolStats: useLiveFetch<ToolStatsRow[]>(() => `/api/analytics/tool-stats?${query.value}`),
     projectStats: useLiveFetch<ProjectStatsRow[]>(() => `/api/analytics/project-stats?${query.value}`),
+    projectCosts: useLiveFetch<ProjectCostPoint[]>(() => `/api/analytics/project-costs?${query.value}&granularity=${granularity.value}`),
+    hours: useLiveFetch<HourCount[]>(() => `/api/analytics/hours?${query.value}`),
     heatmap: useLiveFetch<HeatmapDay[]>(() => {
       const from = localDay(addDays(new Date(`${today.value}T00:00:00`), -HEATMAP_WEEKS * 7));
       return `/api/analytics/heatmap?from=${from}&to=${today.value}${agent.value}`;

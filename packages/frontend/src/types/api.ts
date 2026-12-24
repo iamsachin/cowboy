@@ -196,6 +196,19 @@ export interface HeatmapDay {
   count: number;
 }
 
+export interface HourCount {
+  /** 0 is Sunday, as in `Date.getDay()` */
+  weekday: number;
+  hour: number;
+  count: number;
+}
+
+export interface ProjectCostPoint {
+  period: string;
+  project: string;
+  cost: number;
+}
+
 export interface ProjectModelEntry {
   model: string;
   count: number;

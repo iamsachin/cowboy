@@ -47,6 +47,20 @@ export function formatPeriod(period: string, granularity: 'daily' | 'weekly' | '
   return formatDay(period);
 }
 
+/** Every day, week or month from the first to the last one, so a chart shows the empty ones too. */
+export function periodsBetween(first: string, last: string, granularity: 'daily' | 'weekly' | 'monthly'): string[] {
+  const periods: string[] = [];
+  const monthly = granularity === 'monthly';
+  const d = toDate(monthly ? `${first}-01` : first);
+  for (let period = first; period <= last;) {
+    periods.push(period);
+    if (monthly) d.setMonth(d.getMonth() + 1);
+    else d.setDate(d.getDate() + (granularity === 'weekly' ? 7 : 1));
+    period = localDay(d).slice(0, first.length);
+  }
+  return periods;
+}
+
 export function relativeDate(iso: string, now = Date.now()): string {
   const min = Math.floor((now - new Date(iso).getTime()) / 60_000);
   if (min < 1) return 'just now';

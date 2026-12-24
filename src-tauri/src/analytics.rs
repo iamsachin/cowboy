@@ -17,6 +17,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/analytics/tool-stats", get(tool_stats))
         .route("/api/analytics/heatmap", get(heatmap))
         .route("/api/analytics/project-stats", get(project_stats))
+        .route("/api/analytics/project-costs", get(project_costs))
+        .route("/api/analytics/hours", get(hours))
         .route("/api/analytics/token-rate", get(token_rate))
         .route("/api/analytics/usage-window", get(usage_window))
         .route("/api/analytics/filters", get(filters))
@@ -111,6 +113,21 @@ struct ProjectStatsRow {
     total_cache_read: i64,
     total_cache_creation: i64,
     top_models: Vec<ProjectModelEntry>,
+}
+
+#[derive(Serialize)]
+struct ProjectCostPoint {
+    period: String,
+    project: String,
+    cost: f64,
+}
+
+#[derive(Serialize)]
+struct HourCount {
+    /// 0 is Sunday
+    weekday: u8,
+    hour: u8,
+    count: i64,
 }
 
 #[derive(Serialize)]
@@ -247,6 +264,15 @@ fn auto_granularity(from: &str, to: &str) -> &'static str {
     }
 }
 
+/// SQL for the local day, week (named by its Monday) or month of a timestamp column
+fn period_of(granularity: &str, column: &str) -> String {
+    match granularity {
+        "daily" => format!("date({column}, 'localtime')"),
+        "weekly" => format!("date({column}, 'localtime', 'weekday 0', '-6 days')"),
+        _ => format!("strftime('%Y-%m', {column}, 'localtime')"),
+    }
+}
+
 fn compute_trend(current: f64, prior: f64) -> Option<f64> {
     if prior == 0.0 {
         None
@@ -377,17 +403,7 @@ async fn timeseries(
         agent: params.agent.clone(),
     };
     let (from, to) = date_params.resolve();
-    let granularity = params
-        .granularity
-        .as_deref()
-        .unwrap_or_else(|| auto_granularity(&from, &to));
-
-    // A week is named by its Monday
-    let period_of = match granularity {
-        "daily" => |column: &str| format!("date({column}, 'localtime')"),
-        "weekly" => |column: &str| format!("date({column}, 'localtime', 'weekday 0', '-6 days')"),
-        _ => |column: &str| format!("strftime('%Y-%m', {column}, 'localtime')"),
-    };
+    let granularity = params.granularity.unwrap_or_else(|| auto_granularity(&from, &to).to_string());
 
     let from_c = from.clone();
     let to_c = to.clone();
@@ -401,7 +417,7 @@ async fn timeseries(
 
             let mut stmt = conn.prepare(&format!(
                 "SELECT {} as period, {USAGE_SUMS} {USED_IN_RANGE} GROUP BY period, token_usage.model",
-                period_of("token_usage.created_at")
+                period_of(&granularity, "token_usage.created_at")
             ))?;
             let rows = stmt.query_map(params![from_c, to_inclusive, agent], |row| {
                 Ok((row.get::<_, String>(0)?, ModelUsage::read(row, 1)?))
@@ -418,7 +434,7 @@ async fn timeseries(
 
             let mut stmt = conn.prepare(&format!(
                 "SELECT {} as period, COUNT(*) {STARTED_IN_RANGE} {WITH_ANSWER} GROUP BY period",
-                period_of("conversations.created_at")
+                period_of(&granularity, "conversations.created_at")
             ))?;
             let rows = stmt.query_map(params![from_c, to_inclusive, agent], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
             for row in rows {
@@ -576,6 +592,78 @@ async fn heatmap(
         .await?;
 
     Ok(Json(rows))
+}
+
+// ── Hours ─────────────────────────────────────────────────────────────
+
+/// When the user wrote to an agent. Tool results and sub-agent prompts are stored as
+/// user messages too, but nobody typed those.
+async fn hours(
+    State(state): State<AppState>,
+    Query(params): Query<DateRangeParams>,
+) -> Result<Json<Vec<HourCount>>, AppError> {
+    let (from, to) = params.resolve();
+
+    let rows = state
+        .db
+        .call(move |conn| {
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
+            let mut stmt = conn.prepare(
+                "SELECT
+                    CAST(strftime('%w', messages.created_at, 'localtime') AS INTEGER) as weekday,
+                    CAST(strftime('%H', messages.created_at, 'localtime') AS INTEGER) as hour,
+                    COUNT(*)
+                FROM messages
+                INNER JOIN conversations ON messages.conversation_id = conversations.id
+                WHERE messages.created_at >= ?1 AND messages.created_at <= ?2
+                    AND (?3 IS NULL OR conversations.agent = ?3)
+                    AND messages.role = 'user' AND messages.content != ''
+                    AND conversations.parent_conversation_id IS NULL
+                GROUP BY weekday, hour",
+            )?;
+            let rows = stmt.query_map(params![from, to_inclusive, params.agent], |row| {
+                Ok(HourCount { weekday: row.get(0)?, hour: row.get(1)?, count: row.get(2)? })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+        .await?;
+
+    Ok(Json(rows))
+}
+
+// ── Project Costs ─────────────────────────────────────────────────────
+
+/// Cost of each project per day, week or month
+async fn project_costs(
+    State(state): State<AppState>,
+    Query(params): Query<TimeSeriesParams>,
+) -> Result<Json<Vec<ProjectCostPoint>>, AppError> {
+    let (from, to) = DateRangeParams { from: params.from, to: params.to, agent: None }.resolve();
+    let granularity = params.granularity.unwrap_or_else(|| auto_granularity(&from, &to).to_string());
+
+    let points = state
+        .db
+        .call(move |conn| {
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
+            let mut costs: BTreeMap<(String, String), f64> = BTreeMap::new();
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {} as period, COALESCE(conversations.project, 'Unknown') as name, {USAGE_SUMS}
+                {USED_IN_RANGE}
+                GROUP BY period, name, token_usage.model",
+                period_of(&granularity, "token_usage.created_at")
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, params.agent], |row| {
+                Ok(((row.get(0)?, row.get(1)?), ModelUsage::read(row, 2)?))
+            })?;
+            for row in rows {
+                let (key, usage) = row?;
+                *costs.entry(key).or_default() += usage.cost().map_or(0.0, |c| c.cost);
+            }
+            Ok(costs.into_iter().map(|((period, project), cost)| ProjectCostPoint { period, project, cost }).collect::<Vec<_>>())
+        })
+        .await?;
+
+    Ok(Json(points))
 }
 
 // ── Project Stats ─────────────────────────────────────────────────────
@@ -942,6 +1030,10 @@ mod tests {
             .call(move |conn| {
                 conn.execute("INSERT INTO conversations (id, agent, project, created_at, updated_at) VALUES ('c', 'claude-code', 'shop', ?1, ?2)", [&before, &after])?;
                 conn.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES ('m', 'c', 'assistant', ?1)", [&before])?;
+                conn.execute("INSERT INTO conversations (id, agent, project, created_at, updated_at, parent_conversation_id) VALUES ('sub', 'codex', 'shop', '2020-01-01', '2020-01-01', 'c')", [])?;
+                for (id, conversation, content) in [("typed", "c", Some("Hello")), ("tool result", "c", None), ("empty", "c", Some("")), ("sub-agent prompt", "sub", Some("Look"))] {
+                    conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?1, ?2, 'user', ?3, ?4)", params![id, conversation, content, &after])?;
+                }
                 conn.execute("INSERT INTO tool_calls (id, message_id, conversation_id, name, created_at) VALUES ('t', 'm', 'c', 'Bash', ?1)", [&after])?;
                 for (id, tokens, at) in [("1", 1000, &before), ("2", 3000, &after)] {
                     conn.execute(
@@ -975,6 +1067,16 @@ mod tests {
 
         let Json(days) = heatmap(State(state.clone()), Query(range(first.0, second.1))).await.ok().unwrap();
         assert_eq!(days.iter().map(|d| (d.date.as_str(), d.count)).collect::<Vec<_>>(), [("2026-03-10", 1), ("2026-03-11", 1)]);
+
+        // The same days split by project add up to the same cost
+        let params = TimeSeriesParams { from: Some(first.0.into()), to: Some(second.1.into()), agent: None, granularity: Some("daily".into()) };
+        let Json(split) = project_costs(State(state.clone()), Query(params)).await.ok().unwrap();
+        let got: Vec<_> = split.iter().map(|p| (p.period.as_str(), p.project.as_str(), p.cost)).collect();
+        assert_eq!(got, [("2026-03-10", "shop", costs[0]), ("2026-03-11", "shop", costs[1])]);
+
+        // Only the message typed just after midnight on Wednesday counts
+        let Json(typed) = hours(State(state.clone()), Query(range(first.0, second.1))).await.ok().unwrap();
+        assert_eq!(typed.iter().map(|h| (h.weekday, h.hour, h.count)).collect::<Vec<_>>(), [(3, 0, 1)]);
 
         let other = DateRangeParams { agent: Some("codex".into()), ..range(first.0, second.1) };
         let Json(o) = overview(State(state), Query(other)).await.ok().unwrap();

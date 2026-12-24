@@ -16,7 +16,7 @@
         </thead>
         <tbody>
           <tr v-for="row in visibleRows" :key="row.key">
-            <td class="w-64 max-w-64" :class="{ 'pl-9': row.child }">
+            <td class="min-w-48 max-w-48" :class="{ 'pl-9': row.child }">
               <button
                 v-if="row.tool.tools.length > 0"
                 class="flex items-center gap-1 min-h-6 cursor-pointer max-w-full"
@@ -24,21 +24,21 @@
                 @click="toggleGroup(row.tool.name)"
               >
                 <ChevronRight class="w-3.5 h-3.5 shrink-0 transition-transform" :class="{ 'rotate-90': open.has(row.tool.name) }" aria-hidden="true" />
-                <span class="truncate">{{ row.tool.name }}</span>
+                <span class="truncate" :title="row.tool.name">{{ row.tool.name }}</span>
                 <span class="shrink-0 text-xs text-base-content/70">{{ row.tool.tools.length }} tool{{ row.tool.tools.length === 1 ? '' : 's' }}</span>
               </button>
               <span v-else class="block truncate" :class="{ 'pl-[1.125rem]': !row.child }" :title="row.tool.name">{{ row.tool.name }}</span>
             </td>
-            <td>
+            <td class="w-full">
               <div class="flex items-center gap-3">
-                <span class="w-14 text-right tabular-nums">{{ row.tool.total.toLocaleString('en-US') }}</span>
-                <div class="flex-1 min-w-24" aria-hidden="true">
+                <span class="w-12 text-right tabular-nums">{{ row.tool.total.toLocaleString('en-US') }}</span>
+                <div class="flex-1 min-w-10" aria-hidden="true">
                   <div class="h-2 rounded-full bg-primary" :style="{ width: `max(2px, ${(row.tool.total / largest) * 100}%)` }"></div>
                 </div>
               </div>
             </td>
             <td class="text-right tabular-nums whitespace-nowrap">
-              <span v-if="row.tool.failure > 0" class="text-error">{{ row.tool.failure.toLocaleString('en-US') }} ({{ failedShare(row.tool) }})</span>
+              <span v-if="row.tool.failure > 0" :class="oftenFails(row.tool) ? 'badge badge-sm badge-soft badge-error' : 'text-base-content/70'">{{ row.tool.failure.toLocaleString('en-US') }} ({{ failedShare(row.tool) }})</span>
               <span v-else class="text-base-content/70">0</span>
             </td>
           </tr>
@@ -102,6 +102,9 @@ const visibleRows = computed(() => {
     ...(open.has(tool.name) ? tool.tools.map((t) => ({ key: `${tool.name}/${t.name}`, tool: t, child: true })) : []),
   ]);
 });
+
+// Every tool fails now and then; only these stand out
+const oftenFails = (tool: ToolGroup) => tool.failure / tool.total >= 0.05;
 
 function failedShare(tool: ToolGroup): string {
   const pct = (tool.failure / tool.total) * 100;

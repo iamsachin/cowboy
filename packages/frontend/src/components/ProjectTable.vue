@@ -11,7 +11,18 @@
           <tr>
             <th class="w-8"><span class="sr-only">Details</span></th>
             <SortHeader
-              v-for="col in columns"
+              v-for="col in columns.slice(0, 1)"
+              :key="col.key"
+              :label="col.label"
+              :right="col.right"
+              :active="sortBy === col.key"
+              :order="sortOrder"
+              @sort="toggleSort(col.key)"
+            />
+            <th>{{ PERIOD_LABELS[granularity] }}</th>
+            <th>Share of cost</th>
+            <SortHeader
+              v-for="col in columns.slice(1)"
               :key="col.key"
               :label="col.label"
               :right="col.right"
@@ -43,14 +54,33 @@
                 </button>
               </td>
               <td class="font-medium"><ProjectLink :name="row.project" /></td>
+              <td class="w-24">
+                <div class="flex items-end gap-px h-5" aria-hidden="true">
+                  <span
+                    v-for="(cost, i) in costs.byProject[row.project]"
+                    :key="i"
+                    class="flex-1 max-w-2 min-h-px rounded-t-xs bg-primary"
+                    :style="{ height: `${(cost / Math.max(...costs.byProject[row.project])) * 100 || 0}%` }"
+                    :title="`${formatPeriod(costs.periods[i], granularity)}: ${formatCost(cost)}`"
+                  ></span>
+                </div>
+              </td>
+              <td class="min-w-28">
+                <div class="flex items-center gap-2">
+                  <div class="flex-1" aria-hidden="true">
+                    <div class="h-2 rounded-full bg-primary" :style="{ width: `max(2px, ${(row.totalCost / largest) * 100}%)` }"></div>
+                  </div>
+                  <span class="w-9 text-right tabular-nums text-xs text-base-content/70">{{ share(row.totalCost) }}</span>
+                </div>
+              </td>
+              <td class="text-right tabular-nums">{{ formatCost(row.totalCost) }}</td>
               <td class="text-right tabular-nums">{{ row.conversationCount.toLocaleString('en-US') }}</td>
               <td class="text-right tabular-nums" :title="`${row.totalTokens.toLocaleString('en-US')} tokens`">{{ formatTokenCount(row.totalTokens) }}</td>
-              <td class="text-right tabular-nums">{{ formatCost(row.totalCost) }}</td>
               <td class="text-right whitespace-nowrap">{{ relativeDate(row.lastActive) }}</td>
             </tr>
             <!-- Expanded detail row -->
             <tr v-if="expanded.has(row.project)">
-              <td :colspan="columns.length + 1" class="bg-base-300 p-4">
+              <td :colspan="columns.length + 3" class="bg-base-300 p-4">
                 <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
                   <!-- Token breakdown KPIs (4 cols) -->
                   <div class="lg:col-span-4 grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -107,7 +137,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import type { ProjectStatsRow } from '../types';
+import type { Granularity, ProjectStatsRow } from '../types';
 import KpiCard from './KpiCard.vue';
 import {
   ChevronRight,
@@ -119,11 +149,14 @@ import {
 import LoadError from './LoadError.vue';
 import ProjectLink from './ProjectLink.vue';
 import SortHeader from './SortHeader.vue';
-import { relativeDate } from '../utils/dates';
+import { formatPeriod, relativeDate } from '../utils/dates';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
+import type { ProjectCosts } from '../utils/project-costs';
 
 const props = defineProps<{
   data: ProjectStatsRow[] | null;
+  costs: ProjectCosts;
+  granularity: Granularity;
   loading: boolean;
   error: string | null;
 }>();
@@ -131,11 +164,22 @@ defineEmits<{ retry: [] }>();
 
 const columns: { key: string; label: string; right?: boolean }[] = [
   { key: 'project', label: 'Project' },
+  { key: 'totalCost', label: 'Cost', right: true },
   { key: 'conversationCount', label: 'Conversations', right: true },
   { key: 'totalTokens', label: 'Total Tokens', right: true },
-  { key: 'totalCost', label: 'Cost', right: true },
   { key: 'lastActive', label: 'Last Active', right: true },
 ];
+
+const PERIOD_LABELS = { daily: 'By day', weekly: 'By week', monthly: 'By month' };
+
+const largest = computed(() => Math.max(1e-9, ...(props.data ?? []).map((p) => p.totalCost)));
+// Of everything that was used, hidden projects too
+const total = computed(() => Object.values(props.costs.byProject).flat().reduce((a, b) => a + b, 0));
+
+function share(cost: number): string {
+  const pct = (cost / total.value) * 100 || 0;
+  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
+}
 
 const expanded = ref<Set<string>>(new Set());
 const sortBy = ref<string>('totalCost');

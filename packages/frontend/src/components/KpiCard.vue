@@ -1,7 +1,7 @@
 <template>
-  <div class="stat bg-base-200 rounded-box">
+  <div class="stat bg-base-200 rounded-box min-w-0">
     <div class="stat-title text-xs uppercase tracking-wide">{{ title }}</div>
-    <div class="stat-value text-base-content" :title="fullValue">{{ displayValue }}</div>
+    <div class="stat-value text-base-content truncate" :title="fullValue">{{ displayValue }}</div>
     <div v-if="trend !== undefined || description" class="stat-desc">
       <template v-if="trend !== undefined && trend !== null">
         <span :class="trendColorClass">

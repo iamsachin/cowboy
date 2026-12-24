@@ -6,19 +6,19 @@
   <div v-else>
     <div class="flex gap-1 overflow-x-auto p-1">
       <!-- Day-of-week labels -->
-      <div class="grid shrink-0 gap-1 pt-5 pr-1" style="grid-template-rows: repeat(7, 20px)">
-        <span v-for="(label, i) in ['', 'Mon', '', 'Wed', '', 'Fri', '']" :key="i" class="text-xs leading-5 text-right text-base-content/70">{{ label }}</span>
+      <div class="grid shrink-0 gap-0.5 pt-[1.375rem] pr-1" style="grid-template-rows: repeat(7, minmax(0, 1fr))">
+        <span v-for="(label, i) in ['', 'Mon', '', 'Wed', '', 'Fri', '']" :key="i" class="self-center h-0 flex items-center justify-end text-xs leading-none text-base-content/70">{{ label }}</span>
       </div>
-      <div>
+      <div class="flex-1 min-w-80">
         <!-- Month above the week it starts in -->
-        <div class="grid gap-1 h-5 text-xs text-base-content/70" :style="{ gridTemplateColumns: `repeat(${weeks}, 20px)` }" aria-hidden="true">
+        <div class="grid gap-0.5 h-[1.375rem] text-xs text-base-content/70" :style="{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` }" aria-hidden="true">
           <span v-for="m in months" :key="m.column" class="whitespace-nowrap" :style="{ gridColumnStart: m.column }">{{ m.label }}</span>
         </div>
         <!-- One tab stop; the arrow keys move between days -->
         <div
           ref="gridRef"
-          class="grid gap-1"
-          style="grid-template-rows: repeat(7, 20px); grid-auto-flow: column; grid-auto-columns: 20px"
+          class="grid gap-0.5"
+          style="grid-template-rows: repeat(7, auto); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr)"
           role="group"
           aria-label="Conversations per day. Use the arrow keys to move between days."
           @keydown="onKeydown"
@@ -26,7 +26,7 @@
           <button
             v-for="(cell, i) in cells"
             :key="cell.date"
-            class="rounded-sm cursor-pointer hover:ring-1 hover:ring-base-content/50"
+            class="aspect-square rounded-xs cursor-pointer hover:ring-1 hover:ring-base-content/50"
             :class="{ 'ring-2 ring-base-content': cell.date === selected }"
             :style="{ backgroundColor: intensityColor(cell.count) }"
             :tabindex="i === focusIndex ? 0 : -1"
@@ -41,7 +41,7 @@
     <!-- Colour scale -->
     <div class="flex items-center gap-1 mt-2 text-xs text-base-content/70" aria-hidden="true">
       <span>Less</span>
-      <span v-for="level in 5" :key="level" class="rounded-sm w-3 h-3" :style="{ backgroundColor: `var(--heatmap-${level - 1})` }"></span>
+      <span v-for="level in 5" :key="level" class="rounded-xs w-3 h-3" :style="{ backgroundColor: `var(--heatmap-${level - 1})` }"></span>
       <span>More</span>
     </div>
   </div>

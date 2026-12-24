@@ -7,6 +7,8 @@ export interface ChartThemeColors {
   inputFill: string;
   outputBorder: string;
   outputFill: string;
+  projects: string[];
+  projectOther: string;
 }
 
 export function getChartThemeColors(): ChartThemeColors {
@@ -21,5 +23,7 @@ export function getChartThemeColors(): ChartThemeColors {
     inputFill: color('--chart-input-fill', 'rgba(56, 189, 248, 0.2)'),
     outputBorder: color('--chart-output-border', 'rgba(192, 132, 252, 1)'),
     outputFill: color('--chart-output-fill', 'rgba(192, 132, 252, 0.2)'),
+    projects: [color('--chart-project-1', '#338ced'), color('--chart-project-2', '#e76624'), color('--chart-project-3', '#00a888')],
+    projectOther: color('--chart-project-other', '#777777'),
   };
 }

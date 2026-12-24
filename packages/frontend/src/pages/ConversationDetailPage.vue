@@ -364,10 +364,15 @@ const activeKey = computed(() => {
   return key;
 });
 
-// Keeps that line in view; "nearest" leaves the panel alone while it already is
-watch([activeKey, timelineReady], ([key]) => nextTick(() => {
-  if (!key) return;
-  timelinePanelRef.value?.querySelector(`[data-timeline-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+// Keeps that line in the middle, so what comes before and after it shows; the list's own ends stop it there
+watch([activeKey, timelineReady], ([key], [, wasReady]) => nextTick(() => {
+  const panel = timelinePanelRef.value;
+  const line = key && panel?.querySelector(`[data-timeline-key="${CSS.escape(key)}"]`);
+  if (!panel || !line) return;
+  const box = line.getBoundingClientRect();
+  const offset = box.top + box.height / 2 - panel.getBoundingClientRect().top - panel.clientHeight / 2;
+  const calm = !wasReady || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  panel.scrollTo({ top: panel.scrollTop + offset, behavior: calm ? 'instant' : 'smooth' });
 }));
 
 // Someone reading the end of a running conversation sees the timeline's end too

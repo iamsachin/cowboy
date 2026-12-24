@@ -135,7 +135,7 @@ import RecentConversations from '../components/RecentConversations.vue';
 import LoadError from '../components/LoadError.vue';
 import { useDateRange } from '../composables/useDateRange';
 import { useAnalytics } from '../composables/useAnalytics';
-import { formatDayRange } from '../utils/dates';
+import { formatDayRange, periodsBetween } from '../utils/dates';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
 
 const { preset, isCustom, customFrom, customTo, setPreset } = useDateRange();
@@ -143,8 +143,17 @@ const { overview, timeseries, models, granularity } = useAnalytics();
 
 const stats = overview.data;
 const isEmpty = computed(() => stats.value?.conversationCount === 0 && stats.value.totalTokens === 0);
+// Weeks without any use have no row, but belong in the charts
+const points = computed(() => {
+  const used = timeseries.data.value;
+  if (!used?.length) return used;
+  const byPeriod = new Map(used.map((p) => [p.period, p]));
+  return periodsBetween(used[0].period, used[used.length - 1].period, granularity.value).map((period) =>
+    byPeriod.get(period) ?? { period, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, cost: 0, conversationCount: 0 });
+});
+
 const series = computed(() => ({
-  data: timeseries.data.value,
+  data: points.value,
   granularity: granularity.value,
   loading: timeseries.loading.value,
   error: timeseries.error.value,

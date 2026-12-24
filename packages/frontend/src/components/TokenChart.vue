@@ -57,7 +57,7 @@ function build(title: string, series: Series[]) {
         backgroundColor: s.fill,
         borderWidth: 1.5,
         fill: true,
-        tension: 0.3,
+        cubicInterpolationMode: 'monotone' as const, // never below zero beside an empty period
         pointRadius: 2,
       })),
     },

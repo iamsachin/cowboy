@@ -1,7 +1,7 @@
 import {
   FileText, Terminal, Pencil, FilePlus, Search,
   FolderSearch, Bot, Globe, Wrench, Link, MessageCircleQuestion,
-} from 'lucide-vue-next';
+} from '@lucide/vue';
 import type { Component } from 'vue';
 
 export interface ToolIconInfo {

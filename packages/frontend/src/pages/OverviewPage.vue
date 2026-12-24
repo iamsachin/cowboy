@@ -122,7 +122,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Coins, DollarSign, MessageSquare, CalendarDays, TriangleAlert } from 'lucide-vue-next';
+import { Coins, DollarSign, MessageSquare, CalendarDays, TriangleAlert } from '@lucide/vue';
 import UsageWindowCard from '../components/UsageWindowCard.vue';
 import KpiCard from '../components/KpiCard.vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';

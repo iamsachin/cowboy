@@ -84,7 +84,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { CalendarDays, Download, Wrench } from 'lucide-vue-next';
+import { CalendarDays, Download, Wrench } from '@lucide/vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
 import ActivityHeatmap from '../components/ActivityHeatmap.vue';
 import HourGrid from '../components/HourGrid.vue';

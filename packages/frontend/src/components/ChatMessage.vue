@@ -50,7 +50,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ImageIcon } from 'lucide-vue-next';
+import { ImageIcon } from '@lucide/vue';
 import DOMPurify from 'dompurify';
 import type { MessageRow } from '../types';
 import CodeBlock from './CodeBlock.vue';

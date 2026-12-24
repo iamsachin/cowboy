@@ -19,7 +19,7 @@
 <script setup lang="ts">
 import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { PanelLeftOpen } from 'lucide-vue-next';
+import { PanelLeftOpen } from '@lucide/vue';
 import AppSidebar from '../components/AppSidebar.vue';
 import ShortcutCheatSheet from '../components/ShortcutCheatSheet.vue';
 import CommandPalette from '../components/CommandPalette.vue';

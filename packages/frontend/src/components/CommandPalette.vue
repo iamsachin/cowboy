@@ -98,7 +98,7 @@ import {
   Brain,
   Settings,
   Zap,
-} from 'lucide-vue-next';
+} from '@lucide/vue';
 import { useRouter } from 'vue-router';
 import { useCommandPalette, type PaletteResult } from '../composables/useCommandPalette';
 import { cleanTitle } from '../utils/content-sanitizer';

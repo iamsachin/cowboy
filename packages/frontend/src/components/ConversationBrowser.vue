@@ -72,7 +72,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Search, Star, X } from 'lucide-vue-next';
+import { Search, Star, X } from '@lucide/vue';
 import { useConversationBrowser } from '../composables/useConversationBrowser';
 import { useHiddenProjects } from '../composables/useHiddenProjects';
 import ConversationTable from './ConversationTable.vue';

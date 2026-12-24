@@ -42,7 +42,7 @@
 
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
-import { ArrowRight } from 'lucide-vue-next';
+import { ArrowRight } from '@lucide/vue';
 import type { ConversationListResponse } from '../types';
 import { filterByProject } from '../composables/useConversationBrowser';
 import { useDateRange } from '../composables/useDateRange';

@@ -87,7 +87,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { ArrowLeft, Pin, PinOff, Power } from 'lucide-vue-next';
+import { ArrowLeft, Pin, PinOff, Power } from '@lucide/vue';
 import LoadError from '../components/LoadError.vue';
 import TrayChat from '../components/TrayChat.vue';
 import TrayConversationView from '../components/TrayConversationView.vue';

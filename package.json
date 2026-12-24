@@ -7,13 +7,8 @@
     "test": "vitest"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.10.1",
-    "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
   }
 }

@@ -127,7 +127,7 @@
 import { computed, ref, watch } from 'vue';
 import { isTauri } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { RefreshCw, RotateCcw, Trash2 } from 'lucide-vue-next';
+import { RefreshCw, RotateCcw, Trash2 } from '@lucide/vue';
 import DeleteDataDialog from '../components/DeleteDataDialog.vue';
 import HiddenProjects from '../components/HiddenProjects.vue';
 import LoadError from '../components/LoadError.vue';

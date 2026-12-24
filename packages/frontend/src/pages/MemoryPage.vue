@@ -65,7 +65,7 @@
 <script setup lang="ts">
 import { ref, computed, reactive, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { FileText, RefreshCw, Search } from 'lucide-vue-next';
+import { FileText, RefreshCw, Search } from '@lucide/vue';
 import LoadError from '../components/LoadError.vue';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { renderMarkdown } from '../utils/render-markdown';

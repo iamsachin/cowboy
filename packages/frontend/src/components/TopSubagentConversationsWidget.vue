@@ -55,7 +55,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { CirclePause } from 'lucide-vue-next';
+import { CirclePause } from '@lucide/vue';
 import { useDateRange } from '../composables/useDateRange';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import type { TopSubagentConversationRow } from '../types/api';

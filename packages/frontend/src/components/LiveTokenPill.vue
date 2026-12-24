@@ -25,7 +25,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Activity } from 'lucide-vue-next';
+import { Activity } from '@lucide/vue';
 import { useTokenRate } from '../composables/useTokenRate';
 import { shortTime } from '../utils/dates';
 import { formatTokenCount } from '../utils/format-tokens';

@@ -20,7 +20,7 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue';
 import type { Component } from 'vue';
-import { TrendingUp, TrendingDown, Minus } from 'lucide-vue-next';
+import { TrendingUp, TrendingDown, Minus } from '@lucide/vue';
 import { useAnimatedNumber } from '../composables/useAnimatedNumber';
 
 const props = defineProps<{

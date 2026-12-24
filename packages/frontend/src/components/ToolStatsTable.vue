@@ -53,7 +53,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { ChevronRight } from 'lucide-vue-next';
+import { ChevronRight } from '@lucide/vue';
 import type { ToolStatsRow } from '../types';
 import { groupTools, type ToolGroup } from '../utils/tool-groups';
 import LoadError from './LoadError.vue';

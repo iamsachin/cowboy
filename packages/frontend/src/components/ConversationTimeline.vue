@@ -40,7 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { Minimize2, Workflow, CheckCircle2, XCircle, AlertTriangle, HelpCircle, CirclePause } from 'lucide-vue-next';
+import { Minimize2, Workflow, CheckCircle2, XCircle, AlertTriangle, HelpCircle, CirclePause } from '@lucide/vue';
 import type { TimelineEvent } from '../composables/useTimeline';
 import { shortTime } from '../utils/dates';
 

@@ -30,7 +30,7 @@
 
 <script setup lang="ts">
 import { useToast, type Toast } from '../composables/useToast';
-import { CircleAlert, CircleCheck, X } from 'lucide-vue-next';
+import { CircleAlert, CircleCheck, X } from '@lucide/vue';
 
 const { toasts, removeToast } = useToast();
 

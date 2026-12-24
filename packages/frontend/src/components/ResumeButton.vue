@@ -13,7 +13,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Play } from 'lucide-vue-next';
+import { Play } from '@lucide/vue';
 import { useToast } from '../composables/useToast';
 import { API_BASE } from '../utils/api-base';
 

@@ -54,7 +54,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import { Coins, DollarSign, Eye, EyeOff, FileText, MessageSquare } from 'lucide-vue-next';
+import { Coins, DollarSign, Eye, EyeOff, FileText, MessageSquare } from '@lucide/vue';
 import BackButton from '../components/BackButton.vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
 import KpiCard from '../components/KpiCard.vue';

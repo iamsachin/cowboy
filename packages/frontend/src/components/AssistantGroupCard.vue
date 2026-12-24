@@ -166,7 +166,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Brain, ChevronRight, Copy, Check } from 'lucide-vue-next';
+import { Brain, ChevronRight, Copy, Check } from '@lucide/vue';
 import type { MessageTokenUsage, ToolCallRow } from '../types';
 import type { AssistantGroup, AssistantTurn, SystemGroup, SystemMessageCategory } from '../composables/useGroupedTurns';
 import { classifySystemMessage } from '../composables/useGroupedTurns';

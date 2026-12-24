@@ -30,7 +30,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ChevronDown } from 'lucide-vue-next';
+import { ChevronDown } from '@lucide/vue';
 import type { CompactionTurn } from '../composables/useGroupedTurns';
 import { useOpenItem } from '../composables/useOpenItem';
 import { formatTokenCount } from '../utils/format-tokens';

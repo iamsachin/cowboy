@@ -72,7 +72,7 @@ import {
   Brain,
   ChevronLeft,
   ChevronRight,
-} from 'lucide-vue-next';
+} from '@lucide/vue';
 
 const collapsed = ref(localStorage.getItem('sidebar-collapsed') === 'true');
 

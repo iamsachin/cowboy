@@ -132,7 +132,7 @@
 
 <script setup lang="ts">
 import { computed, provide, ref, watch, nextTick, onUnmounted } from 'vue';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Ellipsis, Search, Undo2 } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Ellipsis, Search, Undo2 } from '@lucide/vue';
 import type { MessageRow, ToolCallRow, MessageTokenUsage, CompactionEvent } from '../types';
 import { groupTurns, turnKey, type GroupedTurn } from '../composables/useGroupedTurns';
 import { useCollapseState } from '../composables/useCollapseState';

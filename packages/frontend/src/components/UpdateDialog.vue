@@ -50,7 +50,7 @@
 
 <script setup lang="ts">
 import { ref, watchEffect } from 'vue';
-import { Check, Copy } from 'lucide-vue-next';
+import { Check, Copy } from '@lucide/vue';
 import { useUpdateCheck } from '../composables/useUpdateCheck';
 import { renderMarkdown } from '../utils/render-markdown';
 

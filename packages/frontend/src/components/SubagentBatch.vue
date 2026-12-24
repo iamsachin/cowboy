@@ -58,7 +58,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CirclePause, Workflow } from 'lucide-vue-next';
+import { CirclePause, Workflow } from '@lucide/vue';
 import type { ToolCallRow } from '../types';
 import { classifyGhostState } from '../utils/ghost-card-state';
 import SubagentSummaryCard from './SubagentSummaryCard.vue';

@@ -47,7 +47,7 @@ function toggleWrap(): void {
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Copy, Check, WrapText } from 'lucide-vue-next';
+import { Copy, Check, WrapText } from '@lucide/vue';
 import hljs from 'highlight.js/lib/core';
 import { splitHighlighted } from '../utils/highlight-lines';
 import { previewText, showAllLabel } from '../utils/turn-helpers';

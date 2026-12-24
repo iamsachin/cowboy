@@ -13,7 +13,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Bot, ChevronRight } from 'lucide-vue-next';
+import { Bot, ChevronRight } from '@lucide/vue';
 import type { AgentReportTurn } from '../composables/useGroupedTurns';
 import { useOpenItem } from '../composables/useOpenItem';
 import { formatTime } from '../utils/content-parser';

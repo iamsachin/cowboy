@@ -48,7 +48,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ChevronRight } from 'lucide-vue-next';
+import { ChevronRight } from '@lucide/vue';
 import type { ToolCallRow } from '../types';
 import { getToolIcon } from '../utils/tool-icons';
 import { editStats, formatMs, outputText, toolTarget } from '../utils/turn-helpers';

@@ -230,7 +230,7 @@ import {
   Bot, ChevronRight, CheckCircle2, XCircle, AlertCircle, ExternalLink,
   List as ListIcon,
   AlertTriangle, HelpCircle, Loader2, CirclePause,
-} from 'lucide-vue-next';
+} from '@lucide/vue';
 import type { ToolCallRow, SubagentSummary, ConversationDetailResponse } from '../types';
 import { formatTokenCount, formatCost } from '../utils/format-tokens';
 import { getToolIcon } from '../utils/tool-icons';

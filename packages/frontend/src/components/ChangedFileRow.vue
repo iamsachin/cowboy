@@ -44,7 +44,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { ChevronRight } from 'lucide-vue-next';
+import { ChevronRight } from '@lucide/vue';
 import type { ToolCallRow } from '../types';
 import { formatTime } from '../utils/content-parser';
 import { editStats, shortFolder, type ChangedFile } from '../utils/turn-helpers';

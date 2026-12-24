@@ -54,7 +54,7 @@
 
 <script setup lang="ts">
 import { reactive, computed } from 'vue';
-import { ChevronRight, ChevronsDown } from 'lucide-vue-next';
+import { ChevronRight, ChevronsDown } from '@lucide/vue';
 import type { SystemGroup, SystemMessageCategory } from '../composables/useGroupedTurns';
 import { useOpenItem } from '../composables/useOpenItem';
 import { stripXmlTags } from '../utils/content-sanitizer';

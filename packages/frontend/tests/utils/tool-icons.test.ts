@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { FileText, Terminal, Pencil, FilePlus, Search, FolderSearch, Bot, Globe, Wrench } from 'lucide-vue-next';
+import { FileText, Terminal, Pencil, FilePlus, Search, FolderSearch, Bot, Globe, Wrench } from '@lucide/vue';
 import { getToolIcon } from '../../src/utils/tool-icons';
 
 describe('getToolIcon', () => {

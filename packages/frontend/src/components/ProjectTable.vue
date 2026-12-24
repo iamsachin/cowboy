@@ -145,7 +145,7 @@ import {
   ArrowUpRight,
   Database,
   HardDrive,
-} from 'lucide-vue-next';
+} from '@lucide/vue';
 import LoadError from './LoadError.vue';
 import ProjectLink from './ProjectLink.vue';
 import SortHeader from './SortHeader.vue';

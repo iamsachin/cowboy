@@ -139,7 +139,7 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import DOMPurify from 'dompurify';
-import { ChevronRight, Scissors, Bot as BotIcon } from 'lucide-vue-next';
+import { ChevronRight, Scissors, Bot as BotIcon } from '@lucide/vue';
 import AgentBadge from './AgentBadge.vue';
 import LoadError from './LoadError.vue';
 import ProjectLink from './ProjectLink.vue';

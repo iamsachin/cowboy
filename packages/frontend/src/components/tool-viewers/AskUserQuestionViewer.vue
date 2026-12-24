@@ -34,7 +34,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CircleCheck } from 'lucide-vue-next';
+import { CircleCheck } from '@lucide/vue';
 import { parseAskAnswers } from '../../utils/turn-helpers';
 import JsonFallbackViewer from './JsonFallbackViewer.vue';
 

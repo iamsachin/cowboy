@@ -12,7 +12,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { Star } from 'lucide-vue-next';
+import { Star } from '@lucide/vue';
 import { useToast } from '../composables/useToast';
 import { API_BASE } from '../utils/api-base';
 

@@ -109,7 +109,7 @@ import {
   AlertTriangle,
   Loader2,
   CirclePause,
-} from 'lucide-vue-next';
+} from '@lucide/vue';
 import { formatCost } from '../utils/format-tokens';
 import { formatMs } from '../utils/turn-helpers';
 import type {

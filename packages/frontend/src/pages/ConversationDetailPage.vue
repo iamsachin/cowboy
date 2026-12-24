@@ -137,7 +137,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect, nextTick, onMounted, onUnmounted, onScopeDispose } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowUpLeft, AlertTriangle, PanelRight, Download } from 'lucide-vue-next';
+import { ArrowUpLeft, AlertTriangle, PanelRight, Download } from '@lucide/vue';
 import { useConversationDetail } from '../composables/useConversationDetail';
 import { useTimeline, extractTimelineEvents } from '../composables/useTimeline';
 import ConversationDetail from '../components/ConversationDetail.vue';

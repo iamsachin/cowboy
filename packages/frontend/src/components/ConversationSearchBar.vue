@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { ref, watch, nextTick } from 'vue';
-import { Search, ChevronUp, ChevronDown, X } from 'lucide-vue-next';
+import { Search, ChevronUp, ChevronDown, X } from '@lucide/vue';
 
 const props = defineProps<{
   query: string;

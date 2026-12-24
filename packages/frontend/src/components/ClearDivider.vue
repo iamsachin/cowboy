@@ -7,7 +7,7 @@
 </template>
 
 <script setup lang="ts">
-import { Eraser } from 'lucide-vue-next';
+import { Eraser } from '@lucide/vue';
 import type { ClearDividerTurn } from '../composables/useGroupedTurns';
 
 defineProps<{

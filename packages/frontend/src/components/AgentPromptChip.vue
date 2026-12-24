@@ -30,7 +30,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ChevronRight, BotIcon } from 'lucide-vue-next';
+import { ChevronRight, BotIcon } from '@lucide/vue';
 import type { AgentPromptTurn } from '../composables/useGroupedTurns';
 import { useOpenItem } from '../composables/useOpenItem';
 

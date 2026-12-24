@@ -18,9 +18,10 @@
     <div class="relative">
       <VueDatePicker
         v-model="pickerRange"
-        range
-        :enable-time-picker="false"
+        :range="{ partialRange: false }"
+        :time-config="{ enableTimePicker: false }"
         :dark="isDark"
+        :week-start="1"
         auto-apply
         placeholder="Custom range"
         input-class-name="input input-bordered input-sm w-48 text-xs"
@@ -46,7 +47,7 @@
 import { computed, ref, watch } from 'vue';
 import { VueDatePicker } from '@vuepic/vue-datepicker';
 import '@vuepic/vue-datepicker/dist/main.css';
-import { X } from 'lucide-vue-next';
+import { X } from '@lucide/vue';
 import { useDateRange } from '../composables/useDateRange';
 import type { Preset } from '../composables/useDateRange';
 import { useTheme } from '../composables/useTheme';

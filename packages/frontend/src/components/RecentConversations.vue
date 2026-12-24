@@ -26,9 +26,12 @@
         <tbody>
           <tr v-for="row in data.rows" :key="row.id" class="cursor-pointer hover" @click="router.push(`/conversations/${row.id}`)">
             <td class="w-full max-w-0">
-              <router-link :to="`/conversations/${row.id}`" class="block truncate hover:underline" @click.stop>
-                {{ cleanTitle(row.title ?? '') || 'Untitled' }}
-              </router-link>
+              <span class="flex items-center gap-2">
+                <AccountMark v-if="isCombined" :id="row.account" class="shrink-0" />
+                <router-link :to="`/conversations/${row.id}`" class="block truncate hover:underline" @click.stop>
+                  {{ cleanTitle(row.title ?? '') || 'Untitled' }}
+                </router-link>
+              </span>
             </td>
             <td v-if="!project" class="whitespace-nowrap"><ProjectLink :name="row.project" /></td>
             <td class="whitespace-nowrap">{{ formatDay(row.date) }}</td>
@@ -45,11 +48,13 @@ import { useRouter } from 'vue-router';
 import { ArrowRight } from '@lucide/vue';
 import type { ConversationListResponse } from '../types';
 import { filterByProject } from '../composables/useConversationBrowser';
+import { useAccounts } from '../composables/useAccounts';
 import { useDateRange } from '../composables/useDateRange';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { cleanTitle } from '../utils/content-sanitizer';
 import { formatDay } from '../utils/dates';
 import { formatCost } from '../utils/format-tokens';
+import AccountMark from './AccountMark.vue';
 import LoadError from './LoadError.vue';
 import ProjectLink from './ProjectLink.vue';
 
@@ -60,6 +65,7 @@ const props = withDefaults(defineProps<{
 }>(), { limit: 5 });
 
 const router = useRouter();
+const { isCombined } = useAccounts();
 const { dateRange } = useDateRange();
 const { data, error, reload } = useLiveFetch<ConversationListResponse>(
   () => `/api/analytics/conversations?sort=date&order=desc&limit=${props.limit}&from=${dateRange.value.from}&to=${dateRange.value.to}`

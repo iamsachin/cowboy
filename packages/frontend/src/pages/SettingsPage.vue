@@ -28,6 +28,8 @@
           </SettingRow>
         </template>
 
+        <AccountSettings v-else-if="section === 'Accounts'" />
+
         <template v-else-if="section === 'Claude Code logs'">
           <form class="divide-y divide-base-content/10" @submit.prevent="save">
             <SettingRow title="Read Claude Code's logs">
@@ -63,6 +65,36 @@
                   @blur="checkPath"
                 />
                 <button v-if="isTauri()" type="button" class="btn btn-sm" :disabled="!form.claudeCodeEnabled" @click="chooseFolder">Choose folder…</button>
+              </div>
+            </SettingRow>
+            <SettingRow title="More log folders">
+              <template #description>
+                <p id="add-status" role="status">
+                  <span v-if="addProblem" class="text-error">{{ addProblem }}</span>
+                  <template v-else>For a Claude account with a folder of its own (CLAUDE_CONFIG_DIR)</template>
+                </p>
+              </template>
+              <div class="grow-[2] basis-72 space-y-2">
+                <div v-for="folder in form.moreLogFolders" :key="folder" class="flex items-center gap-2 text-sm">
+                  <span class="flex-1 min-w-0 break-all">{{ folder }}</span>
+                  <button type="button" class="btn btn-xs" :aria-label="`Stop reading ${folder}`" @click="form.moreLogFolders = form.moreLogFolders.filter((f) => f !== folder)">Remove</button>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input
+                    v-model="newFolder"
+                    type="text"
+                    class="input input-sm flex-1 min-w-0"
+                    placeholder="~/.claude-work"
+                    aria-label="Folder to add"
+                    aria-describedby="add-status"
+                    :aria-invalid="!!addProblem"
+                    spellcheck="false"
+                    :disabled="!form.claudeCodeEnabled"
+                    @input="addProblem = ''"
+                    @keydown.enter.prevent="addFolder"
+                  />
+                  <button type="button" class="btn btn-sm" :disabled="!form.claudeCodeEnabled || !newFolder.trim()" @click="addFolder">Add</button>
+                </div>
               </div>
             </SettingRow>
             <div v-if="changed" class="flex justify-end py-3">
@@ -128,13 +160,15 @@ import { computed, ref, watch } from 'vue';
 import { isTauri } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { RefreshCw, RotateCcw, Trash2 } from '@lucide/vue';
+import AccountSettings from '../components/AccountSettings.vue';
 import DeleteDataDialog from '../components/DeleteDataDialog.vue';
 import HiddenProjects from '../components/HiddenProjects.vue';
 import LoadError from '../components/LoadError.vue';
 import SettingRow from '../components/SettingRow.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
+import { useAccounts } from '../composables/useAccounts';
 import { useHiddenProjects } from '../composables/useHiddenProjects';
-import { useSettings, type PathValidationResult } from '../composables/useSettings';
+import { useSettings, type PathValidationResult, type SettingsResponse } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
 import { useUpdateCheck } from '../composables/useUpdateCheck';
 import { AGENT_LABELS } from '../utils/agent-constants';
@@ -146,10 +180,11 @@ const {
 } = useSettings();
 const { hidden, setHidden } = useHiddenProjects();
 const { currentVersion, checking, checkForUpdates } = useUpdateCheck();
+const { accounts } = useAccounts();
 const toast = useToast();
 
 const chosen = ref('General');
-const sections = computed(() => ['General', 'Claude Code logs', 'Your data', ...(hidden.value.length > 0 ? ['Hidden projects'] : [])]);
+const sections = computed(() => ['General', 'Claude Code logs', ...(accounts.value.length > 1 ? ['Accounts'] : []), 'Your data', ...(hidden.value.length > 0 ? ['Hidden projects'] : [])]);
 // Showing the last hidden project again takes its section away
 const section = computed(() => (sections.value.includes(chosen.value) ? chosen.value : 'General'));
 
@@ -167,22 +202,27 @@ const lastRead = computed(() => {
 // ── Log folder ─────────────────────────────────────────────────────
 
 const DEFAULT_PATH = '~/.claude/projects';
-const form = ref({ claudeCodePath: '', claudeCodeEnabled: true });
+const form = ref({ claudeCodePath: '', claudeCodeEnabled: true, moreLogFolders: [] as string[] });
 const pathCheck = ref<PathValidationResult | null>(null);
 const suggestDefault = ref(false);
 const saving = ref(false);
 
 const pathProblem = computed(() => form.value.claudeCodeEnabled && pathCheck.value?.valid === false);
-const changed = computed(() =>
-  form.value.claudeCodePath !== settings.value?.claudeCodePath || form.value.claudeCodeEnabled !== settings.value?.claudeCodeEnabled);
+const isSame = (saved: SettingsResponse | null) => saved !== null
+  && form.value.claudeCodePath === saved.claudeCodePath
+  && form.value.claudeCodeEnabled === saved.claudeCodeEnabled
+  && form.value.moreLogFolders.join('\n') === saved.moreLogFolders.join('\n');
+const changed = computed(() => !isSame(settings.value));
+
+function fillForm({ claudeCodePath, claudeCodeEnabled, moreLogFolders }: SettingsResponse) {
+  form.value = { claudeCodePath, claudeCodeEnabled, moreLogFolders: [...moreLogFolders] };
+}
 
 // Live updates reload the settings too; they must not undo what is being typed
 watch(settings, (now, before) => {
   if (!now) return;
-  const untouched = !before
-    || (form.value.claudeCodePath === before.claudeCodePath && form.value.claudeCodeEnabled === before.claudeCodeEnabled);
-  if (!untouched) return;
-  form.value = { claudeCodePath: now.claudeCodePath, claudeCodeEnabled: now.claudeCodeEnabled };
+  if (before && !isSame(before)) return;
+  fillForm(now);
   checkPath();
 });
 
@@ -218,15 +258,31 @@ async function chooseFolder() {
   checkPath();
 }
 
+const newFolder = ref('');
+const addProblem = ref('');
+
+async function addFolder() {
+  const folder = newFolder.value.trim();
+  if (!folder) return;
+  try {
+    if (!(await validatePath(folder)).valid) {
+      addProblem.value = "This folder doesn't exist.";
+      return;
+    }
+  } catch { /* the backend checks again on saving */ }
+  if (!form.value.moreLogFolders.includes(folder)) form.value.moreLogFolders.push(folder);
+  newFolder.value = '';
+}
+
 async function save() {
   if (form.value.claudeCodeEnabled) await checkPath(); // Enter saves without leaving the field first
   if (pathProblem.value) return;
   saving.value = true;
   try {
-    const next = { claudeCodePath: form.value.claudeCodePath.trim(), claudeCodeEnabled: form.value.claudeCodeEnabled };
+    const next = { ...form.value, claudeCodePath: form.value.claudeCodePath.trim() };
     await saveAgentSettings(next);
-    form.value = next;
-    toast.success('Settings saved', next.claudeCodeEnabled ? `Logs are read from ${next.claudeCodePath}` : "Claude Code's logs are no longer read.");
+    fillForm(settings.value!); // the backend completes the paths
+    toast.success('Settings saved', next.claudeCodeEnabled ? `Logs are read from ${[next.claudeCodePath, ...next.moreLogFolders].join(' and ')}` : "Claude Code's logs are no longer read.");
   } catch {
     toast.error("Couldn't save the settings", 'Your changes are still on the page.', { label: 'Try again', run: save });
   } finally {

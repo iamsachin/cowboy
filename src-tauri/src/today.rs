@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tokio_rusqlite::{params, rusqlite, rusqlite::Connection};
 
+use crate::accounts::of_account;
 use crate::error::AppError;
 use crate::pricing;
 use crate::server::AppState;
@@ -24,6 +25,7 @@ const SAME_BAR: Duration = Duration::minutes(1);
 struct TodayParams {
     /// Midnight in the viewer's time zone
     day_start: DateTime<Utc>,
+    account: Option<String>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -116,14 +118,15 @@ fn merge(mut runs: Vec<Run>) -> Vec<Run> {
     merged
 }
 
-fn read_events(conn: &Connection, since: &str) -> rusqlite::Result<Vec<Event>> {
+fn read_events(conn: &Connection, since: &str, account: &Option<String>) -> rusqlite::Result<Vec<Event>> {
     // Sub-agents belong to the chat that started them. Skills, summaries and notices are stored as
     // user messages, but nobody typed those.
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(concat!(
         "WITH chats AS (
             SELECT id, COALESCE(parent_conversation_id, id) AS chat, COALESCE(project, 'Unknown') AS project, parent_conversation_id IS NULL AS top
             FROM conversations
             WHERE updated_at >= ?1 AND (project IS NULL OR project NOT IN (SELECT project FROM hidden_projects))
+                AND ", of_account!("conversations", "?2"), "
         )
         SELECT chats.chat, chats.project, m.created_at,
             chats.top AND m.role = 'user' AND COALESCE(m.content, '') != ''
@@ -135,8 +138,8 @@ fn read_events(conn: &Connection, since: &str) -> rusqlite::Result<Vec<Event>> {
         FROM chats JOIN messages m ON m.conversation_id = chats.id
         WHERE m.created_at >= ?1
         ORDER BY 1, 3",
-    )?;
-    let rows = stmt.query_map([since], |r| {
+    ))?;
+    let rows = stmt.query_map(params![since, account], |r| {
         Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?, r.get(4)?))
     })?;
     let mut events = Vec::new();
@@ -149,12 +152,13 @@ fn read_events(conn: &Connection, since: &str) -> rusqlite::Result<Vec<Event>> {
     Ok(events)
 }
 
-fn read_usual_cost(conn: &Connection, day_start: DateTime<Utc>, now: DateTime<Utc>) -> rusqlite::Result<Option<f64>> {
-    let mut stmt = conn.prepare(
-        "SELECT created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens
-         FROM token_usage WHERE created_at >= ?1 AND created_at < ?2",
-    )?;
-    let rows = stmt.query_map([stamp(day_start - Duration::days(30)), stamp(day_start)], |r| {
+fn read_usual_cost(conn: &Connection, account: &Option<String>, day_start: DateTime<Utc>, now: DateTime<Utc>) -> rusqlite::Result<Option<f64>> {
+    let mut stmt = conn.prepare(concat!(
+        "SELECT token_usage.created_at, token_usage.model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens
+         FROM token_usage INNER JOIN conversations ON token_usage.conversation_id = conversations.id
+         WHERE token_usage.created_at >= ?1 AND token_usage.created_at < ?2 AND ", of_account!("conversations", "?3"),
+    ))?;
+    let rows = stmt.query_map(params![stamp(day_start - Duration::days(30)), stamp(day_start), account], |r| {
         let (model, i, o, cr, cc, cc1h): (String, i64, i64, i64, i64, i64) =
             (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
         let cost = pricing::calculate_cost(&model, i, o, cr, cc, cc1h).map_or(0.0, |c| c.cost);
@@ -173,12 +177,12 @@ fn read_usual_cost(conn: &Connection, day_start: DateTime<Utc>, now: DateTime<Ut
     Ok((!days.is_empty()).then(|| days.values().sum::<f64>() / days.len() as f64))
 }
 
-fn read_running(conn: &Connection) -> rusqlite::Result<Vec<RunningChat>> {
-    let mut chats = conn.prepare(
+fn read_running(conn: &Connection, account: &Option<String>) -> rusqlite::Result<Vec<RunningChat>> {
+    let mut chats = conn.prepare(concat!(
         "SELECT id FROM conversations WHERE status = 'active' AND parent_conversation_id IS NULL
-            AND (project IS NULL OR project NOT IN (SELECT project FROM hidden_projects))",
-    )?;
-    let ids = chats.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+            AND (project IS NULL OR project NOT IN (SELECT project FROM hidden_projects)) AND ", of_account!("conversations", "?1"),
+    ))?;
+    let ids = chats.query_map([account], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
     let mut steps = conn.prepare(
         "SELECT name,
             CASE WHEN json_valid(input) THEN substr(COALESCE(
@@ -217,13 +221,13 @@ fn stamp(at: DateTime<Utc>) -> String {
 
 async fn today(
     State(state): State<AppState>,
-    Query(TodayParams { day_start }): Query<TodayParams>,
+    Query(TodayParams { day_start, account }): Query<TodayParams>,
 ) -> Result<Json<Today>, AppError> {
     let today = state
         .db
         .call(move |conn| {
             let since = stamp(day_start);
-            let events = read_events(conn, &since)?;
+            let events = read_events(conn, &since, &account)?;
             let runs = split_runs(&events);
             let longest_run_ms = runs.iter().map(|(_, r)| (r.end - r.start).num_milliseconds()).max().unwrap_or(0);
             let mut by_project: BTreeMap<&str, Vec<Run>> = BTreeMap::new();
@@ -233,14 +237,14 @@ async fn today(
             let projects =
                 by_project.into_iter().map(|(p, runs)| ProjectDay { project: p.to_string(), runs: merge(runs) }).collect();
             let (files_changed, commands, commands_failed) = conn.query_row(
-                "SELECT
+                concat!("SELECT
                     COUNT(DISTINCT CASE WHEN name IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') AND status = 'success' AND json_valid(input)
                         THEN COALESCE(json_extract(input, '$.file_path'), json_extract(input, '$.notebook_path')) END),
                     COUNT(CASE WHEN name = 'Bash' THEN 1 END),
                     COUNT(CASE WHEN name = 'Bash' AND status = 'error' THEN 1 END)
                 FROM tool_calls
-                WHERE conversation_id IN (SELECT id FROM conversations WHERE updated_at >= ?1) AND created_at >= ?1",
-                params![since],
+                WHERE conversation_id IN (SELECT id FROM conversations WHERE updated_at >= ?1 AND ", of_account!("conversations", "?2"), ") AND created_at >= ?1"),
+                params![since, account],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             Ok::<_, rusqlite::Error>(Today {
@@ -249,8 +253,8 @@ async fn today(
                 files_changed,
                 commands,
                 commands_failed,
-                usual_cost: read_usual_cost(conn, day_start, Utc::now())?,
-                running: read_running(conn)?,
+                usual_cost: read_usual_cost(conn, &account, day_start, Utc::now())?,
+                running: read_running(conn, &account)?,
             })
         })
         .await?;
@@ -336,7 +340,9 @@ mod tests {
             .await
             .unwrap();
 
-        let Json(t) = today(State(state), Query(TodayParams { day_start })).await.ok().unwrap();
+        let Json(other) = today(State(state.clone()), Query(TodayParams { day_start, account: Some("w".into()) })).await.ok().unwrap();
+        assert_eq!((other.projects.len(), other.commands, other.usual_cost, other.running.len()), (0, 0, None, 0));
+        let Json(t) = today(State(state), Query(TodayParams { day_start, account: None })).await.ok().unwrap();
         assert_eq!(t.projects.iter().map(|p| (p.project.as_str(), p.runs.len())).collect::<Vec<_>>(), [("shop", 1)]);
         assert_eq!(t.longest_run_ms, 20 * 60_000);
         assert_eq!((t.files_changed, t.commands, t.commands_failed), (1, 2, 1));

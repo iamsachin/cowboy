@@ -38,6 +38,8 @@ struct LogLine {
     message: Option<serde_json::Value>,
     ai_title: Option<String>,
     custom_title: Option<String>,
+    account_uuid: Option<String>,
+    organization_uuid: Option<String>,
 }
 
 /// On the `compact_boundary` line, which comes before the summary.
@@ -69,6 +71,7 @@ fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
         timestamps: Vec::new(),
         ai_title: None,
         custom_title: None,
+        account: None,
     };
     // Map of message.id -> accumulated chunks for assistant reconstruction
     let mut chunk_map: HashMap<String, ChunkAccumulator> = HashMap::new();
@@ -116,6 +119,14 @@ fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
             }
             Some("custom-title") => {
                 result.custom_title = line.custom_title.or(result.custom_title);
+                continue;
+            }
+            // One sign-in can have several organizations, each with its own limits.
+            // shortcut: a conversation continued under another account moves there with all its costs;
+            // store the account per usage row if people do that.
+            Some("session-owner") => {
+                let owner = line.account_uuid.map(|a| line.organization_uuid.map_or(a.clone(), |o| format!("{a}/{o}")));
+                result.account = owner.or(result.account);
                 continue;
             }
             _ => {

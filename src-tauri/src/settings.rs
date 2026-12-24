@@ -29,6 +29,8 @@ pub struct SettingsResponse {
     pub id: i64,
     pub claude_code_path: String,
     pub claude_code_enabled: bool,
+    /// Read besides claude_code_path
+    pub more_log_folders: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +38,8 @@ pub struct SettingsResponse {
 struct AgentSettingsBody {
     claude_code_path: String,
     claude_code_enabled: bool,
+    #[serde(default)]
+    more_log_folders: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -85,13 +89,36 @@ fn expand_tilde(path: &str) -> String {
     path.to_string()
 }
 
-const SETTINGS_COLUMNS: &str = "id, claude_code_path, claude_code_enabled";
+/// Someone may choose Claude's folder instead of the logs in it.
+fn resolve_folder(path: &str) -> String {
+    let path = expand_tilde(path.trim());
+    let inside = std::path::Path::new(&path).join("projects");
+    if inside.is_dir() { inside.to_string_lossy().into_owned() } else { path }
+}
+
+/// The folders with Claude Code's logs, and whether to read them.
+pub fn log_folders(conn: &tokio_rusqlite::rusqlite::Connection) -> (Vec<String>, bool) {
+    let settings = conn.query_row(&format!("SELECT {SETTINGS_COLUMNS} FROM settings WHERE id = 1"), [], map_settings_row).ok();
+    let enabled = settings.as_ref().is_none_or(|s| s.claude_code_enabled);
+    let (main, more) = settings.map_or_else(Default::default, |s| (s.claude_code_path, s.more_log_folders));
+    let main = if main.is_empty() { "~/.claude/projects".to_string() } else { main };
+    let mut folders: Vec<String> = Vec::new();
+    for folder in std::iter::once(main).chain(more).map(|f| expand_tilde(&f)) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    (folders, enabled)
+}
+
+const SETTINGS_COLUMNS: &str = "id, claude_code_path, claude_code_enabled, more_log_folders";
 
 fn map_settings_row(row: &tokio_rusqlite::rusqlite::Row) -> tokio_rusqlite::rusqlite::Result<SettingsResponse> {
     Ok(SettingsResponse {
         id: row.get(0)?,
         claude_code_path: row.get(1)?,
         claude_code_enabled: row.get::<_, i32>(2)? != 0,
+        more_log_folders: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
     })
 }
 
@@ -139,9 +166,15 @@ async fn update_agent(
     State(state): State<AppState>,
     Json(body): Json<AgentSettingsBody>,
 ) -> Result<Json<SettingsResponse>, AppError> {
-    let claude_path = expand_tilde(&body.claude_code_path);
+    let claude_path = resolve_folder(&body.claude_code_path);
+    let mut more: Vec<String> = Vec::new();
+    for folder in body.more_log_folders.iter().map(|f| resolve_folder(f)) {
+        if folder != claude_path && !more.contains(&folder) {
+            more.push(folder);
+        }
+    }
     let claude_enabled = body.claude_code_enabled;
-    if claude_enabled && !std::path::Path::new(&claude_path).is_dir() {
+    if claude_enabled && std::iter::once(&claude_path).chain(&more).any(|f| !std::path::Path::new(f).is_dir()) {
         return Err(AppError::BadRequest("This folder doesn't exist".into()));
     }
 
@@ -152,10 +185,11 @@ async fn update_agent(
             get_or_seed_settings(conn)?;
 
             conn.execute(
-                "UPDATE settings SET claude_code_path = ?1, claude_code_enabled = ?2 WHERE id = 1",
+                "UPDATE settings SET claude_code_path = ?1, claude_code_enabled = ?2, more_log_folders = ?3 WHERE id = 1",
                 tokio_rusqlite::rusqlite::params![
                     claude_path,
                     claude_enabled as i32,
+                    serde_json::to_string(&more).unwrap_or_default(),
                 ],
             )?;
 
@@ -173,11 +207,8 @@ async fn update_agent(
         *watcher_lock = None;
 
         // Start new watcher with updated settings
-        match crate::watcher::start_watcher(
-            state.clone(),
-            Some(settings.claude_code_path.clone()),
-            settings.claude_code_enabled,
-        ) {
+        let (folders, enabled) = state.db.call(|conn| Ok(log_folders(conn))).await?;
+        match crate::watcher::start_watcher(state.clone(), if enabled { folders } else { vec![] }) {
             Ok(handle) => {
                 *watcher_lock = Some(handle);
                 println!("File watcher restarted with updated agent settings");
@@ -205,7 +236,7 @@ async fn update_agent(
 async fn validate_path(
     Json(body): Json<ValidatePathBody>,
 ) -> Result<Json<ValidatePathResponse>, AppError> {
-    let resolved = expand_tilde(&body.path);
+    let resolved = resolve_folder(&body.path);
     let agent = body.agent;
 
     let result = tokio::task::spawn_blocking(move || {

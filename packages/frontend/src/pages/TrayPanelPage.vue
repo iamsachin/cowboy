@@ -11,14 +11,19 @@
 
       <!-- View: Today -->
       <template v-if="!selectedId">
-        <div class="shrink-0 px-4 py-3.5 border-b border-base-300 text-[13px] text-base-content/70">
-          <span class="text-lg leading-tight font-bold text-base-content">{{ overview ? formatCost(overview.estimatedCost) : '--' }}</span> today
+        <div class="shrink-0 px-4 py-3.5 border-b border-base-300 flex items-center justify-between gap-3 text-[13px] text-base-content/70">
+          <span><span class="text-lg leading-tight font-bold text-base-content">{{ overview ? formatCost(overview.estimatedCost) : '--' }}</span> today</span>
+          <AccountMark v-if="views.length > 1" :id="current?.id" named />
         </div>
         <div class="min-h-0 overflow-y-auto divide-y divide-base-300">
           <LoadError v-if="todayError || error" class="px-3" what="today" @retry="retry" />
           <template v-else>
             <!-- Without Claude's own numbers, Cowboy's estimate of the 5-hour window -->
-            <UsageLimits v-if="limits.length" class="px-4 py-4 text-[13px]" :limits="limits" :updatedAt="updatedAt" :now="now" />
+            <div v-if="isCombined" class="px-4 py-4 space-y-4 text-[13px]">
+              <h2 class="font-semibold">Limits</h2>
+              <AccountUsage v-for="v in views.filter((v) => v.id !== 'all')" :key="v.id" :account="v.id" />
+            </div>
+            <UsageLimits v-else-if="limits.length" class="px-4 py-4 text-[13px]" :limits="limits" :updatedAt="updatedAt" :now="now" />
             <TrayWindow v-else-if="usage && limitsChecked" :usage="usage" :now="now" :running="running.length > 0" />
             <TrayDay v-if="today" :projects="today.projects" :now="now">
               <dl class="flex justify-between gap-2 mt-4">
@@ -88,12 +93,15 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { ArrowLeft, Pin, PinOff, Power } from '@lucide/vue';
+import AccountMark from '../components/AccountMark.vue';
+import AccountUsage from '../components/AccountUsage.vue';
 import LoadError from '../components/LoadError.vue';
 import TrayChat from '../components/TrayChat.vue';
 import TrayConversationView from '../components/TrayConversationView.vue';
 import TrayDay from '../components/TrayDay.vue';
 import TrayWindow from '../components/TrayWindow.vue';
 import UsageLimits from '../components/UsageLimits.vue';
+import { useAccounts } from '../composables/useAccounts';
 import { useLimits } from '../composables/useLimits';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { useUsageWindow } from '../composables/useUsageWindow';
@@ -105,6 +113,7 @@ import { formatCost } from '../utils/format-tokens';
 
 const selectedId = ref<string | null>(null);
 const pinned = ref(false);
+const { views, current, isCombined } = useAccounts();
 
 /** Leaves room for the menu bar on small screens; longer content scrolls. */
 const MAX_HEIGHT = Math.min(950, window.screen.availHeight - 40);

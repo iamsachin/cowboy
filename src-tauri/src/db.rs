@@ -113,6 +113,7 @@ pub async fn init_database(
 
     conn.call(migrate_usage).await?;
     conn.call(migrate_compactions).await?;
+    conn.call(migrate_accounts).await?;
 
     Ok(conn)
 }
@@ -163,6 +164,25 @@ fn migrate_compactions(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::
     tx.commit()
 }
 
+/// Reads the logs again, for the account in them.
+fn migrate_accounts(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= 3 {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    for (table, column, definition) in [
+        ("conversations", "account", "TEXT"),
+        ("settings", "more_log_folders", "TEXT NOT NULL DEFAULT '[]'"),
+    ] {
+        if tx.prepare(&format!("SELECT {column} FROM {table} LIMIT 0")).is_err() {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+    }
+    tx.execute_batch("DELETE FROM ingested_files; PRAGMA user_version = 3;")?;
+    tx.commit()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,7 +220,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(table_count, 11, "Expected 11 application tables");
+        assert_eq!(table_count, 12, "Expected 12 application tables");
 
         // Verify specific table names exist
         let expected_tables = vec![
@@ -215,6 +235,7 @@ mod tests {
             "settings",
             "starred_conversations",
             "hidden_projects",
+            "accounts",
         ];
 
         for table_name in expected_tables {
@@ -305,6 +326,8 @@ mod tests {
             c.execute_batch(include_str!("schema.sql")).unwrap();
             c.execute_batch(
                 "ALTER TABLE token_usage DROP COLUMN cache_creation_1h_tokens;
+                 ALTER TABLE conversations DROP COLUMN account;
+                 ALTER TABLE settings DROP COLUMN more_log_folders;
                  INSERT INTO conversations (id, agent, created_at, updated_at) VALUES ('a','claude-code','x','x'),('b','claude-code','x','x');
                  INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at)
                      VALUES ('1','a','m',5,'t1'),('2','b','m',5,'t1'),('3','b','m',7,'t2');

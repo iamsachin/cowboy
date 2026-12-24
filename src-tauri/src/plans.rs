@@ -154,7 +154,7 @@ async fn plan_list(
     let date_range = DateRangeParams {
         from: params.from,
         to: params.to,
-        agent: params.agent.clone(),
+        agent: params.agent.clone(), account: None,
     };
     let pagination = PaginationParams {
         page: params.page,
@@ -441,7 +441,7 @@ async fn plan_timeseries(
     let date_range = DateRangeParams {
         from: params.from,
         to: params.to,
-        agent: params.agent.clone(),
+        agent: params.agent.clone(), account: None,
     };
     let (from, to) = date_range.resolve();
     let granularity = params

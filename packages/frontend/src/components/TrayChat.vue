@@ -2,7 +2,10 @@
   <div class="pb-3.5">
     <button class="block w-full text-left px-4 pt-3 pb-1.5 hover:bg-base-200 transition-colors" @click="$emit('open')">
       <span class="flex items-baseline justify-between gap-2 text-[13px]">
-        <span class="font-semibold truncate">{{ title }}</span>
+        <span class="flex items-center gap-1.5 min-w-0">
+          <AccountMark v-if="isCombined" :id="chat.account" class="shrink-0" />
+          <span class="font-semibold truncate">{{ title }}</span>
+        </span>
         <span v-if="chat.cost !== null" class="tabular-nums">{{ formatCost(chat.cost) }}</span>
       </span>
       <span class="block mt-0.5 text-xs text-base-content/70 truncate">{{ [chat.project, formatSpan(now - Date.parse(chat.date))].filter(Boolean).join(' · ') }}</span>
@@ -26,10 +29,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ConversationRow, RunningChat } from '../types/api';
+import { useAccounts } from '../composables/useAccounts';
 import { formatSpan } from '../utils/dates';
 import { formatCost } from '../utils/format-tokens';
 import { chatLines } from '../utils/today';
+import AccountMark from './AccountMark.vue';
 
+const { isCombined } = useAccounts();
 const props = defineProps<{ chat: ConversationRow; title: string; activity?: RunningChat; now: number }>();
 defineEmits<{ open: [] }>();
 

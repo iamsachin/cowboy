@@ -68,6 +68,7 @@
 
     <!-- Not about the chosen dates, so it stays when they are empty -->
     <UsageWindowCard />
+    <AccountCosts v-if="isCombined && !isEmpty" />
 
     <div v-if="isEmpty" class="card bg-base-200">
       <div class="card-body items-center text-center py-16">
@@ -123,6 +124,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Coins, DollarSign, MessageSquare, CalendarDays, TriangleAlert } from '@lucide/vue';
+import AccountCosts from '../components/AccountCosts.vue';
 import UsageWindowCard from '../components/UsageWindowCard.vue';
 import KpiCard from '../components/KpiCard.vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
@@ -133,6 +135,7 @@ import TopConversationsWidget from '../components/TopConversationsWidget.vue';
 import TopSubagentConversationsWidget from '../components/TopSubagentConversationsWidget.vue';
 import RecentConversations from '../components/RecentConversations.vue';
 import LoadError from '../components/LoadError.vue';
+import { useAccounts } from '../composables/useAccounts';
 import { useDateRange } from '../composables/useDateRange';
 import { useAnalytics } from '../composables/useAnalytics';
 import { formatDayRange, periodsBetween } from '../utils/dates';
@@ -141,6 +144,7 @@ import { formatCost, formatTokenCount } from '../utils/format-tokens';
 const { preset, isCustom, customFrom, customTo, setPreset } = useDateRange();
 const { overview, timeseries, models, granularity } = useAnalytics();
 
+const { isCombined } = useAccounts();
 const stats = overview.data;
 const isEmpty = computed(() => stats.value?.conversationCount === 0 && stats.value.totalTokens === 0);
 // Weeks without any use have no row, but belong in the charts

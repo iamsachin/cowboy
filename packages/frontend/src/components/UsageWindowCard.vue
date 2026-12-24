@@ -6,7 +6,11 @@
     </div>
     <div v-else class="card-body p-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- Claude's own limits, or an estimate of the 5-hour window without them -->
-      <div v-if="limits.length" class="space-y-3">
+      <div v-if="isCombined" class="space-y-4 text-sm">
+        <h2 class="font-semibold">Limits</h2>
+        <AccountUsage v-for="v in accountsShown" :key="v.id" :account="v.id" />
+      </div>
+      <div v-else-if="limits.length" class="space-y-3">
         <UsageLimits class="text-sm" :limits="limits" :updatedAt="updatedAt" :now="now" />
         <p class="text-xs text-base-content/70">
           <template v-if="usage.current">{{ formatCost(usage.current.cost) }} at API prices since {{ shortTime(usage.current.start) }}. </template>
@@ -36,7 +40,7 @@
       <!-- Monthly budget -->
       <section class="space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="font-semibold text-sm">This month</h2>
+          <h2 class="font-semibold text-sm">This month<span v-if="views.length > 1" class="font-normal text-base-content/70">, all accounts</span></h2>
           <form v-if="editing" class="flex items-center gap-2 text-sm" @submit.prevent="saveBudget">
             <label for="monthly-budget">Budget $</label>
             <input
@@ -82,12 +86,16 @@ import { ref, computed, nextTick } from 'vue';
 import { monthPace, useBudget, useUsageWindow, WINDOW_MS } from '../composables/useUsageWindow';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
 import { formatSpan, shortTime } from '../utils/dates';
+import { useAccounts } from '../composables/useAccounts';
 import { useLimits } from '../composables/useLimits';
+import AccountUsage from './AccountUsage.vue';
 import LoadError from './LoadError.vue';
 import UsageLimits from './UsageLimits.vue';
 
 const { usage, error, reload, now } = useUsageWindow();
 const { limits, updatedAt, checked } = useLimits();
+const { views, isCombined } = useAccounts();
+const accountsShown = computed(() => views.value.filter((v) => v.id !== 'all'));
 const budget = useBudget();
 
 const over = computed(() => budget.value > 0 && (usage.value?.monthCost ?? 0) > budget.value);

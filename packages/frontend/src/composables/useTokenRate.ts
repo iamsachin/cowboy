@@ -1,5 +1,6 @@
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import type { TokenRatePoint } from '../types';
+import { accountId, withAccount } from './useAccounts';
 import { useWebSocket } from './useWebSocket';
 import { API_BASE } from '../utils/api-base';
 
@@ -9,10 +10,12 @@ let started = false;
 let wsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function fetchTokenRate(): Promise<void> {
+  const url = withAccount('/api/analytics/token-rate');
   try {
-    const res = await fetch(`${API_BASE}/api/analytics/token-rate`);
+    const res = await fetch(`${API_BASE}${url}`);
     if (!res.ok) throw new Error(`Token rate fetch failed: ${res.status}`);
-    tokenRate.value = await res.json();
+    const points = await res.json();
+    if (url === withAccount('/api/analytics/token-rate')) tokenRate.value = points; // still the shown account
   } catch (e) {
     console.warn('[useTokenRate] fetch error:', e);
   }
@@ -73,8 +76,7 @@ export function useTokenRate() {
     on('conversation:created', debouncedWsRefetch);
     on('system:full-refresh', debouncedWsRefetch);
 
-    // Initial fetch
-    fetchTokenRate();
+    watch(accountId, fetchTokenRate, { immediate: true });
 
     // Poll every 20s for a more "live" speed feel
     setInterval(fetchTokenRate, 20_000);

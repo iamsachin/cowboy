@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tokio_rusqlite::{params, rusqlite::Row};
 
+use crate::accounts::of_account;
 use crate::error::AppError;
 use crate::extractors::{local_day_bounds, DateRangeParams};
 use crate::pricing;
@@ -18,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/analytics/heatmap", get(heatmap))
         .route("/api/analytics/project-stats", get(project_stats))
         .route("/api/analytics/project-costs", get(project_costs))
+        .route("/api/analytics/account-costs", get(account_costs))
         .route("/api/analytics/hours", get(hours))
         .route("/api/analytics/token-rate", get(token_rate))
         .route("/api/analytics/usage-window", get(usage_window))
@@ -170,6 +172,7 @@ struct TimeSeriesParams {
     from: Option<String>,
     to: Option<String>,
     agent: Option<String>,
+    account: Option<String>,
     granularity: Option<String>,
 }
 
@@ -178,6 +181,7 @@ struct TopSubagentParams {
     from: Option<String>,
     to: Option<String>,
     agent: Option<String>,
+    account: Option<String>,
     limit: Option<u32>,
 }
 
@@ -199,16 +203,16 @@ impl TopSubagentParams {
 
 // ── Helper Functions ──────────────────────────────────────────────────
 
-/// Tokens and costs count on the day they were used. Params: from, to, agent or NULL.
-const USED_IN_RANGE: &str = "FROM token_usage
+/// Tokens and costs count on the day they were used. Params: from, to, agent or NULL, account or NULL.
+const USED_IN_RANGE: &str = concat!("FROM token_usage
     INNER JOIN conversations ON token_usage.conversation_id = conversations.id
     WHERE token_usage.created_at >= ?1 AND token_usage.created_at <= ?2
-        AND (?3 IS NULL OR conversations.agent = ?3)";
+        AND (?3 IS NULL OR conversations.agent = ?3) AND ", of_account!("conversations", "?4"));
 
 /// Conversations count once, on the day they started. Same params.
-const STARTED_IN_RANGE: &str = "FROM conversations
+const STARTED_IN_RANGE: &str = concat!("FROM conversations
     WHERE conversations.created_at >= ?1 AND conversations.created_at <= ?2
-        AND (?3 IS NULL OR conversations.agent = ?3)";
+        AND (?3 IS NULL OR conversations.agent = ?3) AND ", of_account!("conversations", "?4"));
 
 const WITH_ANSWER: &str = "AND EXISTS (SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id AND messages.role = 'assistant')";
 
@@ -301,10 +305,12 @@ async fn compute_period_stats(
     from: &str,
     to: &str,
     agent: &Option<String>,
+    account: &Option<String>,
 ) -> Result<PeriodStats, AppError> {
     let from = from.to_string();
     let to = to.to_string();
     let agent = agent.clone();
+    let account = account.clone();
 
     let stats = state
         .db
@@ -313,7 +319,7 @@ async fn compute_period_stats(
 
             let mut stats = PeriodStats::default();
             let mut stmt = conn.prepare(&format!("SELECT {USAGE_SUMS} {USED_IN_RANGE} GROUP BY token_usage.model"))?;
-            for usage in stmt.query_map(params![from, to_inclusive, agent], |row| ModelUsage::read(row, 0))? {
+            for usage in stmt.query_map(params![from, to_inclusive, agent, account], |row| ModelUsage::read(row, 0))? {
                 let usage = usage?;
                 stats.total_input += usage.input;
                 stats.total_output += usage.output;
@@ -328,12 +334,12 @@ async fn compute_period_stats(
             }
             stats.active_days = conn.query_row(
                 &format!("SELECT COUNT(DISTINCT date(token_usage.created_at, 'localtime')) {USED_IN_RANGE}"),
-                params![from, to_inclusive, agent],
+                params![from, to_inclusive, agent, account],
                 |row| row.get(0),
             )?;
             stats.conversation_count = conn.query_row(
                 &format!("SELECT COUNT(*) {STARTED_IN_RANGE} {WITH_ANSWER}"),
-                params![from, to_inclusive, agent],
+                params![from, to_inclusive, agent, account],
                 |row| row.get(0),
             )?;
             Ok(stats)
@@ -351,7 +357,7 @@ async fn overview(
 ) -> Result<Json<OverviewStats>, AppError> {
     let (from, to) = params.resolve();
 
-    let stats = compute_period_stats(&state, &from, &to, &params.agent).await?;
+    let stats = compute_period_stats(&state, &from, &to, &params.agent, &params.account).await?;
 
     // Compute prior period dates
     let from_date = chrono::NaiveDate::parse_from_str(&from, "%Y-%m-%d").unwrap_or_default();
@@ -362,7 +368,7 @@ async fn overview(
     let prior_from = prior_from_date.format("%Y-%m-%d").to_string();
     let prior_to = prior_to_date.format("%Y-%m-%d").to_string();
 
-    let prior_stats = compute_period_stats(&state, &prior_from, &prior_to, &params.agent).await?;
+    let prior_stats = compute_period_stats(&state, &prior_from, &prior_to, &params.agent, &params.account).await?;
 
     let current_total_tokens = stats.total_input + stats.total_output + stats.total_cache_read + stats.total_cache_creation;
     let prior_total_tokens = prior_stats.total_input + prior_stats.total_output + prior_stats.total_cache_read + prior_stats.total_cache_creation;
@@ -401,6 +407,7 @@ async fn timeseries(
         from: params.from,
         to: params.to,
         agent: params.agent.clone(),
+        account: None,
     };
     let (from, to) = date_params.resolve();
     let granularity = params.granularity.unwrap_or_else(|| auto_granularity(&from, &to).to_string());
@@ -408,6 +415,7 @@ async fn timeseries(
     let from_c = from.clone();
     let to_c = to.clone();
     let agent = params.agent.clone();
+    let account = params.account.clone();
 
     let points = state
         .db
@@ -419,7 +427,7 @@ async fn timeseries(
                 "SELECT {} as period, {USAGE_SUMS} {USED_IN_RANGE} GROUP BY period, token_usage.model",
                 period_of(&granularity, "token_usage.created_at")
             ))?;
-            let rows = stmt.query_map(params![from_c, to_inclusive, agent], |row| {
+            let rows = stmt.query_map(params![from_c, to_inclusive, agent, account], |row| {
                 Ok((row.get::<_, String>(0)?, ModelUsage::read(row, 1)?))
             })?;
             for row in rows {
@@ -436,7 +444,7 @@ async fn timeseries(
                 "SELECT {} as period, COUNT(*) {STARTED_IN_RANGE} {WITH_ANSWER} GROUP BY period",
                 period_of(&granularity, "conversations.created_at")
             ))?;
-            let rows = stmt.query_map(params![from_c, to_inclusive, agent], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+            let rows = stmt.query_map(params![from_c, to_inclusive, agent, account], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
             for row in rows {
                 let (period, count) = row?;
                 points.entry(period).or_default().conversation_count = count;
@@ -455,6 +463,7 @@ async fn model_distribution(
 ) -> Result<Json<Vec<ModelDistributionEntry>>, AppError> {
     let (from, to) = params.resolve();
     let agent = params.agent.clone();
+    let account = params.account.clone();
 
     let rows = state
         .db
@@ -470,7 +479,7 @@ async fn model_distribution(
                 GROUP BY token_usage.model
                 ORDER BY total_tokens DESC"
             ))?;
-            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+            let rows = stmt.query_map(params![from, to_inclusive, agent, account], |row| {
                 Ok(ModelDistributionEntry { model: row.get(0)?, count: row.get(1)?, total_tokens: row.get(2)? })
             })?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -492,23 +501,23 @@ async fn filters(
             let (from, to_inclusive) = local_day_bounds(&from, &to);
 
             // Distinct projects (non-null)
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(concat!(
                 "SELECT DISTINCT project FROM conversations
-                WHERE created_at >= ?1 AND created_at <= ?2 AND project IS NOT NULL
+                WHERE created_at >= ?1 AND created_at <= ?2 AND project IS NOT NULL AND ", of_account!("conversations", "?3"), "
                 ORDER BY project",
-            )?;
+            ))?;
             let projects: Vec<String> = stmt
-                .query_map(params![from, to_inclusive], |row| row.get(0))?
+                .query_map(params![from, to_inclusive, params.account], |row| row.get(0))?
                 .collect::<Result<Vec<_>, _>>()?;
 
             // Distinct agents
-            let mut stmt2 = conn.prepare(
+            let mut stmt2 = conn.prepare(concat!(
                 "SELECT DISTINCT agent FROM conversations
-                WHERE created_at >= ?1 AND created_at <= ?2
+                WHERE created_at >= ?1 AND created_at <= ?2 AND ", of_account!("conversations", "?3"), "
                 ORDER BY agent",
-            )?;
+            ))?;
             let agents: Vec<String> = stmt2
-                .query_map(params![&from, &to_inclusive], |row| row.get(0))?
+                .query_map(params![from, to_inclusive, params.account], |row| row.get(0))?
                 .collect::<Result<Vec<_>, _>>()?;
 
             Ok(FiltersResponse { projects, agents })
@@ -526,12 +535,13 @@ async fn tool_stats(
 ) -> Result<Json<Vec<ToolStatsRow>>, AppError> {
     let (from, to) = params.resolve();
     let agent = params.agent.clone();
+    let account = params.account.clone();
 
     let rows = state
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(concat!(
                 "SELECT
                     tool_calls.name,
                     COUNT(*) as total,
@@ -542,11 +552,11 @@ async fn tool_stats(
                 FROM tool_calls
                 INNER JOIN conversations ON tool_calls.conversation_id = conversations.id
                 WHERE tool_calls.created_at >= ?1 AND tool_calls.created_at <= ?2
-                    AND (?3 IS NULL OR conversations.agent = ?3)
+                    AND (?3 IS NULL OR conversations.agent = ?3) AND ", of_account!("conversations", "?4"), "
                 GROUP BY tool_calls.name
                 ORDER BY total DESC",
-            )?;
-            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, agent, account], |row| {
                 Ok(ToolStatsRow {
                     name: row.get(0)?,
                     total: row.get(1)?,
@@ -573,6 +583,7 @@ async fn heatmap(
 ) -> Result<Json<Vec<HeatmapDay>>, AppError> {
     let (from, to) = params.resolve();
     let agent = params.agent.clone();
+    let account = params.account.clone();
 
     let rows = state
         .db
@@ -584,7 +595,7 @@ async fn heatmap(
                 GROUP BY date
                 ORDER BY date"
             ))?;
-            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+            let rows = stmt.query_map(params![from, to_inclusive, agent, account], |row| {
                 Ok(HeatmapDay { date: row.get(0)?, count: row.get(1)? })
             })?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -608,7 +619,7 @@ async fn hours(
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(concat!(
                 "SELECT
                     CAST(strftime('%w', messages.created_at, 'localtime') AS INTEGER) as weekday,
                     CAST(strftime('%H', messages.created_at, 'localtime') AS INTEGER) as hour,
@@ -616,12 +627,12 @@ async fn hours(
                 FROM messages
                 INNER JOIN conversations ON messages.conversation_id = conversations.id
                 WHERE messages.created_at >= ?1 AND messages.created_at <= ?2
-                    AND (?3 IS NULL OR conversations.agent = ?3)
+                    AND (?3 IS NULL OR conversations.agent = ?3) AND ", of_account!("conversations", "?4"), "
                     AND messages.role = 'user' AND messages.content != ''
                     AND conversations.parent_conversation_id IS NULL
                 GROUP BY weekday, hour",
-            )?;
-            let rows = stmt.query_map(params![from, to_inclusive, params.agent], |row| {
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, params.agent, params.account], |row| {
                 Ok(HourCount { weekday: row.get(0)?, hour: row.get(1)?, count: row.get(2)? })
             })?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -638,7 +649,7 @@ async fn project_costs(
     State(state): State<AppState>,
     Query(params): Query<TimeSeriesParams>,
 ) -> Result<Json<Vec<ProjectCostPoint>>, AppError> {
-    let (from, to) = DateRangeParams { from: params.from, to: params.to, agent: None }.resolve();
+    let (from, to) = DateRangeParams { from: params.from, to: params.to, agent: None, account: None }.resolve();
     let granularity = params.granularity.unwrap_or_else(|| auto_granularity(&from, &to).to_string());
 
     let points = state
@@ -652,7 +663,7 @@ async fn project_costs(
                 GROUP BY period, name, token_usage.model",
                 period_of(&granularity, "token_usage.created_at")
             ))?;
-            let rows = stmt.query_map(params![from, to_inclusive, params.agent], |row| {
+            let rows = stmt.query_map(params![from, to_inclusive, params.agent, params.account], |row| {
                 Ok(((row.get(0)?, row.get(1)?), ModelUsage::read(row, 2)?))
             })?;
             for row in rows {
@@ -666,6 +677,42 @@ async fn project_costs(
     Ok(Json(points))
 }
 
+// ── Account Costs ─────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct AccountCost {
+    account: String,
+    cost: f64,
+}
+
+async fn account_costs(
+    State(state): State<AppState>,
+    Query(params): Query<DateRangeParams>,
+) -> Result<Json<Vec<AccountCost>>, AppError> {
+    let (from, to) = params.resolve();
+    let costs = state
+        .db
+        .call(move |conn| {
+            let (from, to_inclusive) = local_day_bounds(&from, &to);
+            let mut costs: BTreeMap<String, f64> = BTreeMap::new();
+            let mut stmt = conn.prepare(&format!(
+                "SELECT conversations.account, {USAGE_SUMS} {USED_IN_RANGE} AND conversations.account IS NOT NULL
+                GROUP BY conversations.account, token_usage.model"
+            ))?;
+            let rows = stmt.query_map(params![from, to_inclusive, params.agent, params.account], |row| {
+                Ok((row.get(0)?, ModelUsage::read(row, 1)?))
+            })?;
+            for row in rows {
+                let (account, usage) = row?;
+                *costs.entry(account).or_default() += usage.cost().map_or(0.0, |c| c.cost);
+            }
+            Ok(costs.into_iter().map(|(account, cost)| AccountCost { account, cost }).collect::<Vec<_>>())
+        })
+        .await?;
+
+    Ok(Json(costs))
+}
+
 // ── Project Stats ─────────────────────────────────────────────────────
 
 async fn project_stats(
@@ -674,6 +721,7 @@ async fn project_stats(
 ) -> Result<Json<Vec<ProjectStatsRow>>, AppError> {
     let (from, to) = params.resolve();
     let agent = params.agent.clone();
+    let account = params.account.clone();
 
     let rows = state
         .db
@@ -686,7 +734,7 @@ async fn project_stats(
                 {USED_IN_RANGE}
                 GROUP BY conversations.project, token_usage.model"
             ))?;
-            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+            let rows = stmt.query_map(params![from, to_inclusive, agent, account], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?, ModelUsage::read(row, 3)?))
             })?;
             for row in rows {
@@ -705,7 +753,7 @@ async fn project_stats(
             let mut stmt = conn.prepare(&format!(
                 "SELECT conversations.project, COUNT(*), MAX(conversations.created_at) {STARTED_IN_RANGE} GROUP BY conversations.project"
             ))?;
-            let rows = stmt.query_map(params![from, to_inclusive, agent], |row| {
+            let rows = stmt.query_map(params![from, to_inclusive, agent, account], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
             })?;
             for row in rows {
@@ -735,23 +783,26 @@ async fn project_stats(
 
 async fn token_rate(
     State(state): State<AppState>,
+    Query(AccountParam { account }): Query<AccountParam>,
 ) -> Result<Json<Vec<TokenRatePoint>>, AppError> {
     let rows = state
         .db
         .call(move |conn| {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(concat!(
                 "SELECT
                     strftime('%Y-%m-%dT%H:%M', token_usage.created_at) as minute,
                     COALESCE(SUM(token_usage.input_tokens), 0) as input_tokens,
                     COALESCE(SUM(token_usage.output_tokens), 0) as output_tokens
                 FROM token_usage
+                INNER JOIN conversations ON token_usage.conversation_id = conversations.id
                 WHERE token_usage.created_at >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-60 minutes')
+                    AND ", of_account!("conversations", "?1"), "
                 GROUP BY minute
                 ORDER BY minute",
-            )?;
+            ))?;
 
             let rows: Vec<TokenRatePoint> = stmt
-                .query_map([], |row| {
+                .query_map([account], |row| {
                     Ok(TokenRatePoint {
                         minute: row.get(0)?,
                         input_tokens: row.get(1)?,
@@ -792,6 +843,7 @@ struct UsageWindowResponse {
     points: Vec<UsagePoint>,
     /// Most expensive earlier window in the last 30 days
     peak_cost: f64,
+    /// Of all accounts together, because the budget is for all of them
     month_cost: f64,
 }
 
@@ -800,6 +852,12 @@ struct UsageWindowResponse {
 struct UsageWindowParams {
     /// Start of the month in the viewer's time zone
     month_start: DateTime<Utc>,
+    account: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AccountParam {
+    account: Option<String>,
 }
 
 /// Group usage (oldest first) into 5-hour windows. A window opens at the top of the hour of the
@@ -843,29 +901,40 @@ async fn usage_window(
 ) -> Result<Json<UsageWindowResponse>, AppError> {
     let now = Utc::now();
     let since = params.month_start.min(now - Duration::days(30));
-    let rows: Vec<(DateTime<Utc>, i64, f64)> = state
+    let month_start = params.month_start;
+    let (rows, month_cost): (Vec<(DateTime<Utc>, i64, f64)>, f64) = state
         .db
         .call(move |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens
-                 FROM token_usage WHERE created_at >= ?1 ORDER BY created_at",
-            )?;
+            let mut stmt = conn.prepare(concat!(
+                "SELECT token_usage.created_at, token_usage.model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens,
+                    ?2 IS NULL OR conversations.account = ?2
+                 FROM token_usage INNER JOIN conversations ON token_usage.conversation_id = conversations.id
+                 WHERE token_usage.created_at >= ?1 AND ", of_account!("conversations", "NULL"), "
+                 ORDER BY token_usage.created_at",
+            ))?;
             let rows = stmt
-                .query_map([since.format("%Y-%m-%dT%H:%M:%S").to_string()], |r| {
+                .query_map(params![since.format("%Y-%m-%dT%H:%M:%S").to_string(), params.account], |r| {
                     let (model, i, o, cr, cc, cc1h): (String, i64, i64, i64, i64, i64) =
                         (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
                     let cost = pricing::calculate_cost(&model, i, o, cr, cc, cc1h).map_or(0.0, |c| c.cost);
-                    Ok((r.get::<_, String>(0)?, i + o + cr + cc, cost))
+                    Ok((r.get::<_, String>(0)?, i + o + cr + cc, cost, r.get::<_, Option<bool>>(7)? == Some(true)))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows
-                .into_iter()
-                .filter_map(|(at, tokens, cost)| Some((at.parse().ok()?, tokens, cost)))
-                .collect())
+            let mut month_cost = 0.0;
+            let mut in_view = Vec::new();
+            for (at, tokens, cost, of_account) in rows {
+                let Ok(at) = at.parse::<DateTime<Utc>>() else { continue };
+                if at >= month_start {
+                    month_cost += cost;
+                }
+                if of_account {
+                    in_view.push((at, tokens, cost));
+                }
+            }
+            Ok((in_view, month_cost))
         })
         .await?;
 
-    let month_cost = rows.iter().filter(|r| r.0 >= params.month_start).map(|r| r.2).sum();
     let mut windows = group_windows(rows.iter().copied());
     let current = windows.pop_if(|w| w.end > now);
     let points = current.as_ref().map_or(vec![], |w| cost_points(&rows, w.start));
@@ -881,25 +950,18 @@ async fn top_subagent_conversations(
 ) -> Result<Json<Vec<TopSubagentConversationRow>>, AppError> {
     let (from, to, limit) = params.resolve();
     let agent = params.agent.clone();
+    let account = params.account.clone();
 
     let rows = state
         .db
         .call(move |conn| {
             let (from, to_inclusive) = local_day_bounds(&from, &to);
-            let agent_condition = if agent.is_some() {
-                " AND c.agent = ?"
-            } else {
-                ""
-            };
-
             // Count sub-agent tool_calls per parent conversation, plus status breakdown
             // from json_extract(subagent_summary, '$.status').
             // Filter: only Task/Agent tool_calls with a linked subagent_conversation_id
             // (the link succeeded — this matches the "sub-agents spawned" definition).
             // Date range is on the parent conversation's created_at.
-            // Placeholders are bare `?` (not numbered) so bind order matches source
-            // position: [from, to_inclusive, agent?, limit] — mirrors tool_stats pattern.
-            let sql = format!(
+            let sql = concat!(
                 "SELECT
                     c.id,
                     c.title,
@@ -913,46 +975,28 @@ async fn top_subagent_conversations(
                     AND tc.name IN ('Task', 'Agent')
                     AND tc.subagent_conversation_id IS NOT NULL
                     AND (c.project IS NULL OR c.project NOT IN (SELECT project FROM hidden_projects))
-                    AND c.created_at >= ?
-                    AND c.created_at <= ?{}
+                    AND c.created_at >= ?1
+                    AND c.created_at <= ?2
+                    AND (?3 IS NULL OR c.agent = ?3) AND ", of_account!("c", "?4"), "
                 GROUP BY c.id
                 HAVING subagent_count > 0
                 ORDER BY subagent_count DESC, c.created_at DESC
-                LIMIT ?",
-                agent_condition
+                LIMIT ?5",
             );
 
-            let rows: Vec<TopSubagentConversationRow> = if let Some(ref agent_val) = agent {
-                let mut stmt = conn.prepare(&sql)?;
-                let mapped = stmt.query_map(
-                    params![from, to_inclusive, agent_val, limit as i64],
-                    |row| {
-                        Ok(TopSubagentConversationRow {
-                            conversation_id: row.get(0)?,
-                            title: row.get(1)?,
-                            subagent_count: row.get(2)?,
-                            success_count: row.get(3)?,
-                            error_count: row.get(4)?,
-                            interrupted_count: row.get(5)?,
-                        })
-                    },
-                )?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mut stmt = conn.prepare(&sql)?;
-                let mapped =
-                    stmt.query_map(params![from, to_inclusive, limit as i64], |row| {
-                        Ok(TopSubagentConversationRow {
-                            conversation_id: row.get(0)?,
-                            title: row.get(1)?,
-                            subagent_count: row.get(2)?,
-                            success_count: row.get(3)?,
-                            error_count: row.get(4)?,
-                            interrupted_count: row.get(5)?,
-                        })
-                    })?;
-                mapped.collect::<Result<Vec<_>, _>>()?
-            };
+            let rows = conn
+                .prepare(sql)?
+                .query_map(params![from, to_inclusive, agent, account, limit as i64], |row| {
+                    Ok(TopSubagentConversationRow {
+                        conversation_id: row.get(0)?,
+                        title: row.get(1)?,
+                        subagent_count: row.get(2)?,
+                        success_count: row.get(3)?,
+                        error_count: row.get(4)?,
+                        interrupted_count: row.get(5)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
 
             Ok(rows)
         })
@@ -987,7 +1031,7 @@ async fn recent_subagents(
     let rows: Vec<RecentSubagentRow> = state
         .db
         .call(move |conn| {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(concat!(
                 "SELECT tc.conversation_id,
                         tc.id,
                         COALESCE(json_extract(tc.input, '$.description'),
@@ -995,12 +1039,12 @@ async fn recent_subagents(
                                  'Subagent') AS description,
                         json_extract(tc.subagent_summary, '$.status') AS status,
                         tc.created_at
-                 FROM tool_calls tc
-                 WHERE tc.name IN ('Task', 'Agent')
+                 FROM tool_calls tc INNER JOIN conversations c ON c.id = tc.conversation_id
+                 WHERE ", of_account!("c", "NULL"), " AND tc.name IN ('Task', 'Agent')
                    AND tc.subagent_conversation_id IS NOT NULL
                  ORDER BY tc.created_at DESC
                  LIMIT ?",
-            )?;
+            ))?;
             let mapped = stmt.query_map(params![limit], |row| {
                 Ok(RecentSubagentRow {
                     conversation_id: row.get(0)?,
@@ -1059,6 +1103,7 @@ mod tests {
         let at = |day, h, m| chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 3, day, h, m, 0).unwrap()
             .with_timezone(&Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let (before, after) = (at(10, 23, 50), at(11, 0, 10));
+        let before_midnight = before.clone();
         state
             .db
             .call(move |conn| {
@@ -1080,7 +1125,7 @@ mod tests {
             .await
             .unwrap();
 
-        let range = |from: &str, to: &str| DateRangeParams { from: Some(from.into()), to: Some(to.into()), agent: None };
+        let range = |from: &str, to: &str| DateRangeParams { from: Some(from.into()), to: Some(to.into()), agent: None, account: None };
         let (first, second) = (("2026-03-10", "2026-03-10"), ("2026-03-11", "2026-03-11"));
         let mut costs = vec![];
         for ((from, to), tokens, conversations) in [(first, 1000, 1), (second, 3000, 0), ((first.0, second.1), 4000, 1)] {
@@ -1094,7 +1139,7 @@ mod tests {
         }
         assert!(costs[0] > 0.0 && (costs[0] + costs[1] - costs[2]).abs() < 1e-9);
 
-        let params = TimeSeriesParams { from: Some(first.0.into()), to: Some(second.1.into()), agent: Some("claude-code".into()), granularity: Some("daily".into()) };
+        let params = TimeSeriesParams { from: Some(first.0.into()), to: Some(second.1.into()), agent: Some("claude-code".into()), account: None, granularity: Some("daily".into()) };
         let Json(series) = timeseries(State(state.clone()), Query(params)).await.ok().unwrap();
         let got: Vec<_> = series.iter().map(|p| (p.period.as_str(), p.output_tokens, p.conversation_count)).collect();
         assert_eq!(got, [("2026-03-10", 1000, 1), ("2026-03-11", 3000, 0)]);
@@ -1103,7 +1148,7 @@ mod tests {
         assert_eq!(days.iter().map(|d| (d.date.as_str(), d.count)).collect::<Vec<_>>(), [("2026-03-10", 1), ("2026-03-11", 1)]);
 
         // The same days split by project add up to the same cost
-        let params = TimeSeriesParams { from: Some(first.0.into()), to: Some(second.1.into()), agent: None, granularity: Some("daily".into()) };
+        let params = TimeSeriesParams { from: Some(first.0.into()), to: Some(second.1.into()), agent: None, account: None, granularity: Some("daily".into()) };
         let Json(split) = project_costs(State(state.clone()), Query(params)).await.ok().unwrap();
         let got: Vec<_> = split.iter().map(|p| (p.period.as_str(), p.project.as_str(), p.cost)).collect();
         assert_eq!(got, [("2026-03-10", "shop", costs[0]), ("2026-03-11", "shop", costs[1])]);
@@ -1113,7 +1158,37 @@ mod tests {
         assert_eq!(typed.iter().map(|h| (h.weekday, h.hour, h.count)).collect::<Vec<_>>(), [(3, 0, 1)]);
 
         let other = DateRangeParams { agent: Some("codex".into()), ..range(first.0, second.1) };
-        let Json(o) = overview(State(state), Query(other)).await.ok().unwrap();
+        let Json(o) = overview(State(state.clone()), Query(other)).await.ok().unwrap();
         assert_eq!((o.total_tokens, o.conversation_count, o.active_days), (0, 0, 0));
+
+        // All accounts, one of them, the other one, and all while the first is hidden
+        state.db.call(|c| c.execute_batch("UPDATE conversations SET account = 'p'; INSERT INTO accounts (id, name) VALUES ('p', 'P'), ('w', 'W');")).await.unwrap();
+        for (account, hidden, tokens) in [(None, false, 4000), (Some("p"), false, 4000), (Some("w"), false, 0), (None, true, 0)] {
+            state.db.call(move |c| c.execute("UPDATE accounts SET hidden = ?1 WHERE id = 'p'", [hidden])).await.unwrap();
+            let of = || DateRangeParams { account: account.map(String::from), ..range(first.0, second.1) };
+            let Json(o) = overview(State(state.clone()), Query(of())).await.ok().unwrap();
+            assert_eq!(o.total_tokens, tokens);
+            let used = usize::from(tokens > 0);
+            let Json(list) = filters(State(state.clone()), Query(of())).await.ok().unwrap();
+            let Json(typed) = hours(State(state.clone()), Query(of())).await.ok().unwrap();
+            let Json(tools) = tool_stats(State(state.clone()), Query(of())).await.ok().unwrap();
+            let Json(costs) = account_costs(State(state.clone()), Query(of())).await.ok().unwrap();
+            assert_eq!((list.projects.len(), typed.len(), tools.len(), costs.len()), (used, used, used, used));
+        }
+        state.db.call(|c| c.execute("UPDATE accounts SET hidden = 0", [])).await.unwrap();
+
+        // The window is the account's own, the month is everybody's
+        let month_start = before_midnight.parse().unwrap();
+        for (account, windows) in [("p", true), ("w", false)] {
+            let query = UsageWindowParams { month_start, account: Some(account.into()) };
+            let Json(u) = usage_window(State(state.clone()), Query(query)).await.ok().unwrap();
+            assert_eq!((u.peak_cost > 0.0, u.month_cost > 0.0), (windows, true));
+        }
+        for query in [AccountParam { account: None }, AccountParam { account: Some("p".into()) }] {
+            assert!(token_rate(State(state.clone()), Query(query)).await.is_ok());
+        }
+        let top = TopSubagentParams { from: None, to: None, agent: None, account: Some("p".into()), limit: None };
+        assert!(top_subagent_conversations(State(state.clone()), Query(top)).await.is_ok());
+        assert!(recent_subagents(State(state), Query(RecentSubagentParams { limit: None })).await.is_ok());
     }
 }

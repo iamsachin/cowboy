@@ -47,6 +47,7 @@ const GROUPS = [
       { keys: ['⌘ K'], description: 'Search conversations, pages and actions' },
       { keys: ['⌘ 1', '⌘ 2', '⌘ 3', '⌘ 4'], description: 'Overview, Conversations, Analytics, Memory' },
       { keys: ['⌘ ,'], description: 'Settings' },
+      { keys: ['⇧ ⌘ A'], description: 'Next account, if you have several' },
       { keys: ['⌘ ['], description: 'Back' },
       { keys: ['⌘ B'], description: 'Show or hide the sidebar' },
       { keys: ['?'], description: 'This list' },

@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at TEXT NOT NULL,
     model TEXT,
     status TEXT NOT NULL DEFAULT 'completed',
-    parent_conversation_id TEXT
+    parent_conversation_id TEXT,
+    -- accounts.id; NULL when neither the log nor its folder tells
+    account TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -101,13 +103,25 @@ CREATE TABLE IF NOT EXISTS settings (
     last_sync_at TEXT,
     last_sync_error TEXT,
     last_sync_success INTEGER,
-    server_port INTEGER NOT NULL DEFAULT 8123
+    server_port INTEGER NOT NULL DEFAULT 8123,
+    -- JSON list, read besides claude_code_path
+    more_log_folders TEXT NOT NULL DEFAULT '[]'
 );
 
 -- What the user marked. Kept apart from conversations so clearing the data keeps it:
 -- conversation ids stay the same when the logs are read again.
 CREATE TABLE IF NOT EXISTS starred_conversations (conversation_id TEXT PRIMARY KEY NOT NULL);
 CREATE TABLE IF NOT EXISTS hidden_projects (project TEXT PRIMARY KEY NOT NULL);
+
+-- The accounts found in the logs. "all" is the view that combines them.
+CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    folder TEXT,
+    opens_first INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO accounts (id, name, opens_first) VALUES ('all', 'Combined', 1);
 
 -- FTS5 virtual table for sub-agent content search (IMPR-6).
 -- `content` is tokenized for search; `tool_call_id` is UNINDEXED (projected out only);

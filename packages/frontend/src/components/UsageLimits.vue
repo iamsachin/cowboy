@@ -1,7 +1,7 @@
 <template>
   <section>
     <div class="flex items-baseline justify-between gap-2">
-      <h2 class="font-semibold">Limits</h2>
+      <h2 class="font-semibold"><slot>Limits</slot></h2>
       <span v-if="now - readAt > 5 * 60_000" class="text-xs text-base-content/70">Updated {{ relativeDate(updatedAt, now) }}</span>
     </div>
     <div v-for="row in rows" :key="row.title + row.detail" class="mt-3.5">

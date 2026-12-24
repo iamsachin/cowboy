@@ -38,6 +38,7 @@ import ToastContainer from './components/ToastContainer.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import BudgetAlerts from './components/BudgetAlerts.vue';
 import { API_BASE } from './utils/api-base';
+import { startAccounts } from './composables/useAccounts';
 import { useUpdateCheck } from './composables/useUpdateCheck';
 import './composables/useTheme';
 
@@ -72,10 +73,11 @@ function checkHealth() {
       if (res.ok) return res.json();
       throw new Error('not ready');
     })
-    .then((data) => {
-      if (data && data.status === 'ok') {
-        backendReady.value = true;
+    .then(async (data) => {
+      if (data && data.status === 'ok' && !backendReady.value) {
         cleanup();
+        await startAccounts(); // the first page already opens with the right account
+        backendReady.value = true;
         if (import.meta.env.PROD && isTauri() && !isTrayPanel.value) checkForUpdates({ background: true });
       }
     })

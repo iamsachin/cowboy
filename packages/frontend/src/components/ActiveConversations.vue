@@ -11,7 +11,10 @@
         :to="`/conversations/${conv.id}`"
         class="block text-xs py-1 px-2 rounded hover:bg-base-300 transition-colors"
       >
-        <span class="block truncate">{{ cleanTitle(conv.title ?? '') || 'Untitled' }}</span>
+        <span class="flex items-center gap-1.5">
+          <AccountMark v-if="isCombined" :id="conv.account" class="shrink-0" />
+          <span class="truncate">{{ cleanTitle(conv.title ?? '') || 'Untitled' }}</span>
+        </span>
         <span class="block truncate text-base-content/70">
           {{ [conv.project, formatSpan(now - Date.parse(conv.date))].filter(Boolean).join(' · ') }}
         </span>
@@ -25,11 +28,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useAccounts } from '../composables/useAccounts';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { useNow } from '../composables/useNow';
 import type { ConversationListResponse } from '../types';
 import { cleanTitle } from '../utils/content-sanitizer';
 import { formatSpan } from '../utils/dates';
+import AccountMark from './AccountMark.vue';
 import LoadError from './LoadError.vue';
 
 defineProps<{
@@ -37,6 +42,7 @@ defineProps<{
 }>();
 
 const now = useNow();
+const { isCombined } = useAccounts();
 const { data, error, reload } = useLiveFetch<ConversationListResponse>(
   () => '/api/analytics/conversations?from=2020-01-01&limit=50&sort=updated&order=desc',
 );

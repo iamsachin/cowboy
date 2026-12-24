@@ -1,14 +1,15 @@
 //! Claude's own usage limits, read from the file a Claude Code status line script keeps.
 //! Cowboy never uses the Claude sign-in itself; without that file there are no limits to show.
 
-use axum::{routing::get, Json, Router};
+use axum::{extract::Query, routing::get, Json, Router};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::server::AppState;
 
-const FILE: &str = "/tmp/claude/statusline-usage-cache.json";
+/// Without an account in the name it holds the limits of whoever used Claude Code last.
+const FILE: &str = "/tmp/claude/statusline-usage-cache";
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/limits", get(limits))
@@ -72,9 +73,24 @@ fn parse(text: &str) -> Vec<Limit> {
         .collect()
 }
 
-async fn limits() -> Json<Limits> {
-    let limits = tokio::fs::read_to_string(FILE).await.map(|t| parse(&t)).unwrap_or_default();
-    let updated_at = tokio::fs::metadata(FILE).await.and_then(|m| m.modified()).ok().map(DateTime::from);
+#[derive(Deserialize)]
+struct AccountParam {
+    account: Option<String>,
+}
+
+/// With several accounts, each has a file of its own: `-<account>_<organization>` before `.json`.
+fn file_of(account: Option<&str>) -> Option<String> {
+    let Some(account) = account else { return Some(format!("{FILE}.json")) };
+    let name = account.replace('/', "_");
+    name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)).then(|| format!("{FILE}-{name}.json"))
+}
+
+async fn limits(Query(params): Query<AccountParam>) -> Json<Limits> {
+    let Some(file) = file_of(params.account.as_deref()) else {
+        return Json(Limits { limits: vec![], updated_at: None });
+    };
+    let limits = tokio::fs::read_to_string(&file).await.map(|t| parse(&t)).unwrap_or_default();
+    let updated_at = tokio::fs::metadata(&file).await.and_then(|m| m.modified()).ok().map(DateTime::from);
     Json(Limits { limits, updated_at })
 }
 
@@ -99,6 +115,13 @@ mod tests {
             ("weekly".into(), Some("Fable".into()), 28.0),
             ("weekly".to_string(), Some("Model".to_string()), 1.0),
         ]);
+    }
+
+    #[test]
+    fn each_account_has_its_own_file() {
+        assert_eq!(file_of(None).unwrap(), "/tmp/claude/statusline-usage-cache.json");
+        assert_eq!(file_of(Some("a-1/b-2")).unwrap(), "/tmp/claude/statusline-usage-cache-a-1_b-2.json");
+        assert_eq!(file_of(Some("/../x")), None);
     }
 
     #[test]

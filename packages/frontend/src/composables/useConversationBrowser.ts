@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue';
 import type { ConversationListResponse, SearchConversationListResponse } from '../types';
+import { accountId, withAccount } from './useAccounts';
 import { useDateRange } from './useDateRange';
 import { useLiveFetch } from './useLiveFetch';
 
@@ -21,6 +22,12 @@ const starredOnly = ref(false);
 const searchQuery = ref('');
 const search = ref('');
 const expandedRows = reactive(new Set<string>());
+
+// The project may not exist in another account
+watch(accountId, () => {
+  project.value = '';
+  page.value = 1;
+}, { flush: 'sync' });
 
 function clearFilters(): void {
   agent.value = '';
@@ -54,7 +61,7 @@ export function useConversationBrowser() {
     if (kind.value !== 'primary') params.set('kind', kind.value);
     if (starredOnly.value) params.set('starred', 'true');
     // Starred conversations are kept to be found again, whatever their date
-    return `/api/analytics/conversations?${starredOnly.value ? 'from=2020-01-01' : range.value}&${params}`;
+    return withAccount(`/api/analytics/conversations?${starredOnly.value ? 'from=2020-01-01' : range.value}&${params}`);
   });
 
   // Any change of what is listed starts at page 1. sync: the URL changes once, not twice.

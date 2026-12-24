@@ -101,6 +101,8 @@ pub struct ParseResult {
     pub ai_title: Option<String>,
     /// Title the user set
     pub custom_title: Option<String>,
+    /// Account and organization that were signed in last
+    pub account: Option<String>,
 }
 
 // ── Normalizer output types ─────────────────────────────────────────────
@@ -116,6 +118,7 @@ pub struct ConversationRecord {
     pub created_at: String,
     pub updated_at: String,
     pub model: Option<String>,
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

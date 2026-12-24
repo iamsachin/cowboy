@@ -95,6 +95,7 @@ import ProjectTable from '../components/ProjectTable.vue';
 import { useAdvancedAnalytics } from '../composables/useAdvancedAnalytics';
 import { useDateRange } from '../composables/useDateRange';
 import { useHiddenProjects } from '../composables/useHiddenProjects';
+import { withAccount } from '../composables/useAccounts';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { useNow } from '../composables/useNow';
 import { useToast } from '../composables/useToast';
@@ -144,7 +145,7 @@ const exporting = ref(false);
 async function exportCsv() {
   exporting.value = true;
   try {
-    const res = await fetch(`${API_BASE}/api/analytics/conversations?${query.value}&kind=all&limit=1000000&sort=date&order=desc`);
+    const res = await fetch(API_BASE + withAccount(`/api/analytics/conversations?${query.value}&kind=all&limit=1000000&sort=date&order=desc`));
     if (!res.ok) throw new Error();
     const { rows }: ConversationListResponse = await res.json();
     await downloadFile(conversationsCsv(rows), `cowboy-${dateRange.value.from}-to-${dateRange.value.to}.csv`);

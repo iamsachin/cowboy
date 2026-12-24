@@ -30,6 +30,7 @@ import AppSidebar from '../components/AppSidebar.vue';
 import ShortcutCheatSheet from '../components/ShortcutCheatSheet.vue';
 import CommandPalette from '../components/CommandPalette.vue';
 import { useKeyboardShortcuts, showCheatSheet } from '../composables/useKeyboardShortcuts';
+import { useAccounts } from '../composables/useAccounts';
 import { useCommandPalette } from '../composables/useCommandPalette';
 
 const { register } = useKeyboardShortcuts();
@@ -110,6 +111,9 @@ const PAGE_KEYS = { 1: '/overview', 2: '/conversations', 3: '/analytics', 4: '/m
 for (const [key, path] of Object.entries(PAGE_KEYS)) {
   register({ key, meta: true, handler: () => { router.push(path); } });
 }
+
+// Shift+Cmd+A: the next account view
+register({ key: 'a', meta: true, shift: true, handler: useAccounts().showNext });
 
 // Cmd+[: back
 register({ key: '[', meta: true, handler: () => { router.back(); } });

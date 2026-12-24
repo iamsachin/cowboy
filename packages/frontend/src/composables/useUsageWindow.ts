@@ -5,15 +5,15 @@ import { useNow } from './useNow';
 
 export const WINDOW_MS = 5 * 60 * 60 * 1000;
 
-/** The current 5-hour window and this month's cost. */
-export function useUsageWindow() {
+/** The current 5-hour window of the shown account, or of the given one, and this month's cost of all accounts. */
+export function useUsageWindow(account?: string) {
   const now = useNow();
   const monthStart = computed(() => {
     const d = new Date(now.value);
     return new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
   });
   const { data: usage, error, reload, refresh } = useLiveFetch<UsageWindowResponse>(
-    () => `/api/analytics/usage-window?monthStart=${monthStart.value}`,
+    () => `/api/analytics/usage-window?monthStart=${monthStart.value}${account ? `&account=${encodeURIComponent(account)}` : ''}`,
   );
   const timer = setInterval(refresh, 60_000); // the window also moves while nothing happens
   onScopeDispose(() => clearInterval(timer));

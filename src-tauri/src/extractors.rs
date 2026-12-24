@@ -31,6 +31,7 @@ pub struct DateRangeParams {
     pub from: Option<String>,
     pub to: Option<String>,
     pub agent: Option<String>,
+    pub account: Option<String>,
 }
 
 impl DateRangeParams {

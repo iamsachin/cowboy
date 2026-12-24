@@ -1,11 +1,12 @@
 import { ref, watch, onScopeDispose, type Ref } from 'vue';
+import { withAccount } from './useAccounts';
 import { useWebSocket } from './useWebSocket';
 import { API_BASE } from '../utils/api-base';
 
 const LIVE_EVENTS = ['conversation:created', 'conversation:changed', 'tool_call:changed', 'system:full-refresh'] as const;
 
 /**
- * Loads a URL, again when the URL changes, and quietly on live updates.
+ * Loads a URL, again when it or the shown account changes, and quietly on live updates.
  * A failed quiet update keeps what is on screen; only a failed load sets `error`.
  * Pass `data` to keep the result after the component is gone, so coming back shows it at once.
  */
@@ -20,7 +21,7 @@ export function useLiveFetch<T>(url: () => string, data = ref(null) as Ref<T | n
     const silent = quiet && !loading.value; // a quiet update that replaces a running load reports like one
     if (!silent) loading.value = true;
     try {
-      const res = await fetch(`${API_BASE}${url()}`);
+      const res = await fetch(`${API_BASE}${withAccount(url())}`);
       if (!res.ok) throw new Error(`Request failed: ${res.status}`);
       const body = await res.json();
       if (request !== latest) return; // a newer request has taken over
@@ -36,7 +37,7 @@ export function useLiveFetch<T>(url: () => string, data = ref(null) as Ref<T | n
     }
   }
 
-  watch(url, () => load(), { immediate: true });
+  watch(() => withAccount(url()), () => load(), { immediate: true });
 
   let debounce: ReturnType<typeof setTimeout> | undefined;
   const { on } = useWebSocket();

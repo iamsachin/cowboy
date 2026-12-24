@@ -6,6 +6,7 @@ use tokio::sync::broadcast;
 use tokio_rusqlite::Connection;
 use tower_http::cors::CorsLayer;
 
+use crate::accounts;
 use crate::analytics;
 use crate::today;
 use crate::conversations;
@@ -59,6 +60,7 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
         .merge(today::routes())
         .merge(limits::routes())
         .merge(settings::routes())
+        .merge(accounts::routes())
         .merge(memory::routes())
         .merge(ingestion::routes())
         .route("/api/ws", any(websocket::ws_handler))
@@ -69,52 +71,17 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
 
     // Initialize file watcher with settings from DB
     {
-        let state_clone = shared_state.clone();
-        let watcher_settings = shared_state
+        let (folders, enabled) = shared_state
             .db
-            .call(|conn| {
-                let result = conn.query_row(
-                    "SELECT claude_code_path, claude_code_enabled FROM settings WHERE id = 1",
-                    [],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, i32>(1)? != 0,
-                        ))
-                    },
-                );
-                match result {
-                    Ok(s) => Ok::<_, tokio_rusqlite::Error>(Some(s)),
-                    Err(_) => Ok(None),
-                }
-            })
+            .call(|conn| Ok::<_, tokio_rusqlite::Error>(settings::log_folders(conn)))
             .await
-            .ok()
-            .flatten();
-
-        if let Some((claude_path, claude_enabled)) = watcher_settings {
-            match watcher::start_watcher(
-                state_clone.clone(),
-                Some(claude_path),
-                claude_enabled,
-            ) {
-                Ok(handle) => {
-                    let mut w = state_clone.watcher.lock().await;
-                    *w = Some(handle);
-                    println!("File watcher initialized");
-                }
-                Err(e) => eprintln!("Failed to start file watcher: {}", e),
+            .unwrap_or_default();
+        match watcher::start_watcher(shared_state.clone(), if enabled { folders } else { vec![] }) {
+            Ok(handle) => {
+                *shared_state.watcher.lock().await = Some(handle);
+                println!("File watcher initialized");
             }
-        } else {
-            // No settings row yet; start watcher with defaults
-            match watcher::start_watcher(state_clone.clone(), None, true) {
-                Ok(handle) => {
-                    let mut w = state_clone.watcher.lock().await;
-                    *w = Some(handle);
-                    println!("File watcher initialized with defaults");
-                }
-                Err(e) => eprintln!("Failed to start file watcher: {}", e),
-            }
+            Err(e) => eprintln!("Failed to start file watcher: {}", e),
         }
     }
 

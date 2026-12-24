@@ -115,6 +115,7 @@ export interface ConversationRow {
   isActive?: boolean;
   hasCompaction?: boolean;
   starred?: boolean;
+  account?: string | null;
   parentConversationId?: string | null;
   parentTitle?: string | null;
   children?: ConversationRow[];

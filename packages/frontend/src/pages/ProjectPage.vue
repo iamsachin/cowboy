@@ -77,7 +77,7 @@ const memory = useLiveFetch<ProjectMemory[]>(() => '/api/memory');
 const memoryFiles = computed(() =>
   (memory.data.value ?? [])
     .filter((p) => p.name === name)
-    .flatMap((p) => p.files.map((f) => ({ project: p.project, file: f.name }))),
+    .flatMap((p) => p.files.map((f) => ({ project: p.path, file: f.name }))),
 );
 
 const { hidden, setHidden } = useHiddenProjects();

@@ -6,6 +6,8 @@ export interface SettingsResponse {
   id: number;
   claudeCodePath: string;
   claudeCodeEnabled: boolean;
+  /** Read besides claudeCodePath */
+  moreLogFolders: string[];
 }
 
 export interface PathValidationResult {
@@ -66,7 +68,7 @@ export function useSettings() {
     reload,
     dbStats,
     ingestion,
-    async saveAgentSettings(data: { claudeCodePath: string; claudeCodeEnabled: boolean }) {
+    async saveAgentSettings(data: Omit<SettingsResponse, 'id'>) {
       settings.value = await send('PUT', '/api/settings/agent', data);
       followIngestion();
     },

@@ -110,6 +110,7 @@ async fn install_update(
     app.restart()
 }
 
+mod accounts;
 mod analytics;
 mod conversations;
 mod db;

@@ -20,6 +20,7 @@ use tokio::sync::Mutex;
 use tokio_rusqlite::rusqlite;
 
 use crate::server::AppState;
+use crate::settings::log_folders;
 use crate::websocket::broadcast_event;
 
 use self::claude_code_parser::parse_jsonl_file;
@@ -157,24 +158,14 @@ pub async fn run_ingestion(
     let mut total_events: usize = 0;
 
     // ── Claude Code ingestion ───────────────────────────────────────────
-    let (path, enabled) = state
-        .db
-        .call(|conn| {
-            Ok::<_, tokio_rusqlite::Error>(
-                conn.query_row(
-                    "SELECT claude_code_path, claude_code_enabled FROM settings WHERE id = 1",
-                    [],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
-                )
-                .unwrap_or_else(|_| (String::new(), true)),
-            )
-        })
-        .await?;
-    let files = if enabled {
-        discover_jsonl_files(Some(path.as_str()).filter(|p| !p.is_empty())).await
-    } else {
-        vec![]
-    };
+    let (folders, enabled) = state.db.call(|conn| Ok::<_, tokio_rusqlite::Error>(log_folders(conn))).await?;
+    let mut files = vec![];
+    let mut ids_by_folder = vec![];
+    for folder in folders.into_iter().filter(|_| enabled) {
+        let found = discover_jsonl_files(Some(&folder)).await;
+        ids_by_folder.push((folder, found.iter().map(|f| generate_id(&["claude-code", &f.session_id])).collect()));
+        files.extend(found);
+    }
     stats.files_scanned = files.len();
 
     {
@@ -207,6 +198,12 @@ pub async fn run_ingestion(
     // ── Subagent linking ────────────────────────────────────────────────
     if let Err(e) = link_subagents_post_processing(state, &files).await {
         eprintln!("Subagent linking error (non-fatal): {}", e);
+    }
+
+    match state.db.call(move |conn| crate::accounts::assign(conn, &ids_by_folder)).await {
+        Ok(true) => broadcast_event(state, "system:full-refresh", None),
+        Ok(false) => {}
+        Err(e) => eprintln!("Finding the accounts failed (non-fatal): {}", e),
     }
 
     stats.duration = start_time.elapsed().as_secs_f64() * 1000.0;
@@ -729,9 +726,9 @@ fn insert_conversation_data(
     };
 
     tx.execute(
-        "INSERT INTO conversations (id, agent, project, title, created_at, updated_at, model, status) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-         ON CONFLICT(id) DO UPDATE SET updated_at = ?6, status = ?8, \
+        "INSERT INTO conversations (id, agent, project, title, created_at, updated_at, model, status, account) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10) \
+         ON CONFLICT(id) DO UPDATE SET updated_at = ?6, status = ?8, account = COALESCE(?10, account), \
          title = CASE WHEN ?9 OR conversations.title IS NULL THEN ?4 ELSE conversations.title END",
         rusqlite::params![
             conv.id,
@@ -743,6 +740,7 @@ fn insert_conversation_data(
             conv.model,
             status_str,
             conv.title_from_log,
+            conv.account,
         ],
     )?;
 
@@ -1218,6 +1216,18 @@ mod tests {
         state.db.call(|c| c.execute("UPDATE settings SET claude_code_enabled = 1", [])).await.unwrap();
         run_ingestion(&state, state.ingestion_status.clone()).await.unwrap();
         assert_eq!(count(&state, "SELECT count(*) FROM conversations").await, 1);
+
+        // A second folder, whose log names another account
+        let work = tmp.path().join(".claude-work/projects");
+        std::fs::create_dir_all(work.join("-p")).unwrap();
+        let owner = r#"{"type":"session-owner","accountUuid":"w","organizationUuid":"o","sessionId":"s2"}"#;
+        std::fs::write(work.join("-p/s2.jsonl"), format!("{owner}\n{}", session_lines("s2").join("\n"))).unwrap();
+        let more = serde_json::to_string(&[work]).unwrap();
+        state.db.call(move |c| c.execute("UPDATE settings SET more_log_folders = ?1", [more])).await.unwrap();
+        run_ingestion(&state, state.ingestion_status.clone()).await.unwrap();
+        assert_eq!(count(&state, "SELECT count(*) FROM conversations WHERE account = 'w/o'").await, 1);
+        assert_eq!(count(&state, "SELECT count(*) FROM accounts WHERE id = 'w/o' AND name = 'Work'").await, 1);
+        assert_eq!(count(&state, "SELECT count(DISTINCT account) FROM conversations").await, 2);
     }
 
     #[tokio::test]

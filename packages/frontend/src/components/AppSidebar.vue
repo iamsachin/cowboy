@@ -24,6 +24,8 @@
       </button>
     </div>
 
+    <AccountTabs :collapsed="collapsed" />
+
     <!-- Navigation -->
     <ul class="menu menu-sm gap-1 pt-2 shrink-0" :class="collapsed ? 'px-0 items-center w-full' : 'px-2'">
       <li v-for="item in navItems" :key="item.path">
@@ -62,6 +64,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import AccountTabs from './AccountTabs.vue';
 import ConnectionStatus from './ConnectionStatus.vue';
 import LiveTokenPill from './LiveTokenPill.vue';
 import ThemeToggle from './ThemeToggle.vue';

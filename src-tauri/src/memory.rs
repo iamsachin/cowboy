@@ -25,17 +25,10 @@ pub struct ProjectMemory {
     files: Vec<MemoryFile>,
 }
 
-/// GET /api/memory — every project's memory/*.md under the configured Claude projects dir.
+/// GET /api/memory — every project's memory/*.md under the configured log folders.
 async fn list_memory(State(state): State<AppState>) -> Result<Json<Vec<ProjectMemory>>, AppError> {
-    let root: String = state
-        .db
-        .call(|conn| {
-            Ok(conn
-                .query_row("SELECT claude_code_path FROM settings WHERE id = 1", [], |r| r.get(0))
-                .unwrap_or_else(|_| format!("{}/.claude/projects", std::env::var("HOME").unwrap_or_default())))
-        })
-        .await?;
-    let projects = tokio::task::spawn_blocking(move || scan(Path::new(&root)))
+    let (folders, _) = state.db.call(|conn| Ok(crate::settings::log_folders(conn))).await?;
+    let projects = tokio::task::spawn_blocking(move || folders.iter().flat_map(|f| scan(Path::new(f))).collect::<Vec<_>>())
         .await
         .unwrap_or_default();
     Ok(Json(projects))

@@ -76,6 +76,7 @@ pub fn normalize_conversation(
         created_at: created_at.clone(),
         updated_at,
         model: None, // Will be set after token usage
+        account: parse_result.account.clone(),
     };
 
     // ── Message records ─────────────────────────────────────────────────
@@ -513,6 +514,7 @@ mod tests {
             timestamps: vec![],
             ai_title: None,
             custom_title: None,
+            account: None,
         };
         assert!(normalize_conversation(&parse_result, "test", None).is_none());
     }

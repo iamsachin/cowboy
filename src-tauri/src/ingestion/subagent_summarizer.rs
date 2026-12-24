@@ -192,6 +192,7 @@ mod tests {
             compaction_events: vec![],
             ai_title: None,
             custom_title: None,
+            account: None,
             skipped_lines: 0,
             timestamps: vec![
                 "2024-01-01T10:00:00Z".to_string(),

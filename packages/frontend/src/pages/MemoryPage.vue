@@ -23,9 +23,9 @@
         <!-- While searching, every project with a match is open -->
         <details
           v-for="p in shown"
-          :key="p.project"
-          :open="!!search || openProjects.has(p.project)"
-          @toggle="onToggle(p.project, ($event.target as HTMLDetailsElement).open)"
+          :key="p.path"
+          :open="!!search || openProjects.has(p.path)"
+          @toggle="onToggle(p.path, ($event.target as HTMLDetailsElement).open)"
         >
           <summary class="px-2 py-1 text-sm font-medium cursor-pointer truncate" :title="p.path">
             {{ label(p) }} <span class="font-normal text-base-content/70">{{ p.files.length }}</span>
@@ -34,9 +34,9 @@
             <li v-for="f in p.files" :key="f.name">
               <button
                 class="grid-cols-[auto_minmax(0,1fr)]"
-                :class="{ 'menu-active': isSelected(p.project, f.name) }"
-                :aria-current="isSelected(p.project, f.name) ? 'true' : undefined"
-                @click="select(p.project, f.name)"
+                :class="{ 'menu-active': isSelected(p.path, f.name) }"
+                :aria-current="isSelected(p.path, f.name) ? 'true' : undefined"
+                @click="select(p.path, f.name)"
               >
                 <FileText class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span class="truncate min-w-0" :title="f.name">{{ f.name }}</span>
@@ -81,7 +81,9 @@ const shown = computed(() => filterMemory(data.value ?? [], search.value));
 // The short name, unless two folders share it
 function label(p: ProjectMemory): string {
   const unique = (data.value ?? []).filter((o) => o.name === p.name).length === 1;
-  return unique ? p.name : projectLabel(p.project);
+  if (unique) return p.name;
+  const twice = (data.value ?? []).filter((o) => o.project === p.project).length > 1;
+  return twice ? `${p.name} (${p.path.split('/projects/')[0].split('/').pop()})` : projectLabel(p.project);
 }
 
 const openProjects = reactive(new Set<string>());
@@ -93,11 +95,12 @@ function onToggle(project: string, open: boolean) {
 
 // A project page links here with ?project=…&file=…
 const { project: linkedProject, file: linkedFile } = useRoute().query;
+/** A project is known by the path of its memory: two accounts can have the same one. */
 const selected = ref<{ project: string; file: string } | null>(
   typeof linkedProject === 'string' && typeof linkedFile === 'string' ? { project: linkedProject, file: linkedFile } : null,
 );
 
-const currentProject = computed(() => data.value?.find((p) => p.project === selected.value?.project));
+const currentProject = computed(() => data.value?.find((p) => p.path === selected.value?.project));
 const current = computed(() => currentProject.value?.files.find((f) => f.name === selected.value?.file));
 const parsed = computed(() => parseFrontmatter(current.value?.content ?? ''));
 const html = computed(() => renderMarkdown(linkWikilinks(parsed.value.body), true));
@@ -110,8 +113,8 @@ function select(project: string, file: string) {
 }
 
 watch(data, (projects) => {
-  if (current.value) openProjects.add(currentProject.value!.project);
-  else if (projects?.[0]) select(projects[0].project, projects[0].files[0].name);
+  if (current.value) openProjects.add(currentProject.value!.path);
+  else if (projects?.[0]) select(projects[0].path, projects[0].files[0].name);
 });
 
 function onLinkClick(e: MouseEvent) {
@@ -120,7 +123,7 @@ function onLinkClick(e: MouseEvent) {
   e.preventDefault(); // never let a link navigate the app webview
   const href = a.getAttribute('href') ?? '';
   const target = currentProject.value && resolveMemoryLink(href, currentProject.value.files);
-  if (target) select(currentProject.value!.project, target.name);
+  if (target) select(currentProject.value!.path, target.name);
 }
 </script>
 

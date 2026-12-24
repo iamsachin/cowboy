@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use tokio_rusqlite::rusqlite::params;
 
+use crate::accounts::of_account;
 use crate::error::AppError;
 use crate::extractors::local_day_bounds;
 use crate::pricing::{self, CostResult};
@@ -35,6 +36,7 @@ pub struct ConversationListParams {
     pub sort: Option<String>,
     pub order: Option<String>,
     pub agent: Option<String>,
+    pub account: Option<String>,
     pub project: Option<String>,
     pub search: Option<String>,
     /// Filter by parent_conversation_id link.
@@ -66,6 +68,7 @@ pub struct ConversationRow {
     pub is_active: bool,
     pub has_compaction: bool,
     pub starred: bool,
+    pub account: Option<String>,
     pub parent_conversation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_title: Option<String>,
@@ -91,6 +94,7 @@ pub struct ChildConversationRow {
     pub is_active: bool,
     pub has_compaction: bool,
     pub starred: bool,
+    pub account: Option<String>,
     pub parent_conversation_id: Option<String>,
 }
 
@@ -121,6 +125,7 @@ pub struct SearchConversationRow {
     pub is_active: bool,
     pub has_compaction: bool,
     pub starred: bool,
+    pub account: Option<String>,
     pub parent_conversation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_title: Option<String>,
@@ -247,6 +252,7 @@ struct RawConvRow {
     has_compaction: bool,
     starred: bool,
     parent_conversation_id: Option<String>,
+    account: Option<String>,
 }
 
 struct PerModelTokenRow {
@@ -278,6 +284,7 @@ async fn conversation_list(
     let sort = params.sort.unwrap_or_else(|| "date".to_string());
     let order = params.order.unwrap_or_else(|| "desc".to_string());
     let agent = params.agent;
+    let account = params.account;
     let project = params.project;
     let search = params.search;
     let kind = params.kind;
@@ -315,6 +322,9 @@ async fn conversation_list(
                 conditions.push("c.agent = ?".to_string());
                 bind_values.push(Box::new(agent_val.clone()));
             }
+            conditions.push(of_account!("c", "?").to_string());
+            bind_values.push(Box::new(account.clone()));
+            bind_values.push(Box::new(account));
             if let Some(ref project_val) = project_c {
                 conditions.push("c.project = ?".to_string());
                 bind_values.push(Box::new(project_val.clone()));
@@ -412,7 +422,8 @@ async fn conversation_list(
                     CASE WHEN c.status = 'active' THEN 1 ELSE 0 END as is_active,
                     EXISTS (SELECT 1 FROM compaction_events WHERE compaction_events.conversation_id = c.id) as has_compaction,
                     c.parent_conversation_id,
-                    EXISTS (SELECT 1 FROM starred_conversations s WHERE s.conversation_id = c.id) as starred
+                    EXISTS (SELECT 1 FROM starred_conversations s WHERE s.conversation_id = c.id) as starred,
+                    c.account
                 FROM conversations c
                 LEFT JOIN token_usage tu ON tu.conversation_id = c.id
                 WHERE {}
@@ -443,6 +454,7 @@ async fn conversation_list(
                         has_compaction: row.get::<_, i64>(11)? == 1,
                         parent_conversation_id: row.get(12)?,
                         starred: row.get(13)?,
+                        account: row.get(14)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -559,7 +571,8 @@ async fn conversation_list(
                     CASE WHEN c.status = 'active' THEN 1 ELSE 0 END as is_active,
                     EXISTS (SELECT 1 FROM compaction_events WHERE compaction_events.conversation_id = c.id) as has_compaction,
                     c.parent_conversation_id,
-                    EXISTS (SELECT 1 FROM starred_conversations s WHERE s.conversation_id = c.id) as starred
+                    EXISTS (SELECT 1 FROM starred_conversations s WHERE s.conversation_id = c.id) as starred,
+                    c.account
                 FROM conversations c
                 LEFT JOIN token_usage tu ON tu.conversation_id = c.id
                 WHERE {}
@@ -589,6 +602,7 @@ async fn conversation_list(
                         has_compaction: row.get::<_, i64>(11)? == 1,
                         parent_conversation_id: row.get(12)?,
                         starred: row.get(13)?,
+                        account: row.get(14)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -674,6 +688,7 @@ async fn conversation_list(
             is_active: raw.is_active,
             has_compaction: raw.has_compaction,
             starred: raw.starred,
+            account: raw.account.clone(),
             parent_conversation_id: raw.parent_conversation_id.clone(),
             parent_title: None,
             children,
@@ -698,6 +713,7 @@ async fn conversation_list(
             is_active: raw.is_active,
             has_compaction: raw.has_compaction,
             starred: raw.starred,
+            account: raw.account.clone(),
             parent_conversation_id: raw.parent_conversation_id.clone(),
         }
     };
@@ -764,6 +780,7 @@ async fn conversation_list(
                     is_active: base.is_active,
                     has_compaction: base.has_compaction,
                     starred: base.starred,
+                    account: base.account,
                     parent_conversation_id: base.parent_conversation_id,
                     parent_title: base.parent_title,
                     children: base.children,
@@ -1314,7 +1331,14 @@ fn find_resume_command(files: &[String], id: &str) -> Option<String> {
             let line: serde_json::Value = serde_json::from_str(&l).ok()?;
             Some(line.get("cwd")?.as_str()?.to_string())
         });
-    let resume = format!("claude --resume {}", shell_quote(session));
+    let mut resume = format!("claude --resume {}", shell_quote(session));
+    // Another account's logs are in a folder of their own, <folder>/projects/<project>/<session>.jsonl
+    let projects = std::path::Path::new(path).parent().and_then(|p| p.parent()).filter(|p| p.ends_with("projects"));
+    if let Some(folder) = projects.and_then(|p| p.parent()) {
+        if dirs::home_dir().is_none_or(|home| home.join(".claude") != folder) {
+            resume = format!("CLAUDE_CONFIG_DIR={} {resume}", shell_quote(&folder.to_string_lossy()));
+        }
+    }
     Some(match cwd {
         Some(dir) => format!("cd {} && {resume}", shell_quote(&dir)),
         None => resume,
@@ -1344,8 +1368,14 @@ mod tests {
             find_resume_command(&files, &id).unwrap(),
             r"cd '/tmp/it'\''s here' && claude --resume abc-123"
         );
+
+        let project = tmp.path().join(".claude-work/projects/-p");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::rename(&log, project.join("abc-123.jsonl")).unwrap();
+        let files = vec![project.join("abc-123.jsonl").to_string_lossy().into_owned()];
+        assert!(find_resume_command(&files, &id).unwrap().ends_with("/.claude-work claude --resume abc-123"));
         assert!(find_resume_command(&files, "other").is_none());
-        std::fs::remove_file(&log).unwrap();
+        std::fs::remove_file(&files[0]).unwrap();
         assert!(find_resume_command(&files, &id).is_none());
     }
 
@@ -1407,11 +1437,18 @@ mod tests {
             .unwrap();
 
         let query = Query::try_from_uri(&"/?from=2026-01-01&to=2026-01-31&kind=all".parse().unwrap()).unwrap();
-        let Json(list) = conversation_list(State(state), query).await.ok().unwrap();
+        let Json(list) = conversation_list(State(state.clone()), query).await.ok().unwrap();
         let rows = list["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows[0]["cost"].as_f64().unwrap() > 0.0);
         assert_eq!(rows[0]["cost"], rows[1]["cost"]);
+
+        state.db.call(|c| c.execute("UPDATE conversations SET account = 'p' WHERE id = 'main'", [])).await.unwrap();
+        for (account, titles) in [("p", 1), ("w", 0)] {
+            let uri = format!("/?from=2026-01-01&to=2026-01-31&account={account}").parse().unwrap();
+            let Json(list) = conversation_list(State(state.clone()), Query::try_from_uri(&uri).unwrap()).await.ok().unwrap();
+            assert_eq!((list["total"].as_i64(), list["rows"].as_array().unwrap().len()), (Some(titles), titles as usize));
+        }
     }
 
     #[tokio::test]

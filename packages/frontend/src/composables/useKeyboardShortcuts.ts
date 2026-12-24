@@ -4,6 +4,8 @@ import { isEditableElement, type ShortcutHandler } from '../utils/keyboard';
 export interface ShortcutRegistration {
   key: string;
   meta?: boolean;
+  /** Only together with meta. */
+  shift?: boolean;
   handler: ShortcutHandler;
 }
 
@@ -14,8 +16,8 @@ const listenerCount = ref(0);
 /** Controls cheat sheet modal visibility */
 export const showCheatSheet = ref(false);
 
-function makeKey(key: string, meta?: boolean): string {
-  return meta ? `meta+${key.toLowerCase()}` : key.toLowerCase();
+function makeKey(key: string, meta?: boolean, shift?: boolean): string {
+  return `${meta ? 'meta+' : ''}${shift ? 'shift+' : ''}${key.toLowerCase()}`;
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -24,7 +26,7 @@ function handleKeydown(e: KeyboardEvent) {
 
   // Try meta combos first
   if (hasMeta) {
-    const reg = registry.get(makeKey(k, true));
+    const reg = (e.shiftKey && registry.get(makeKey(k, true, true))) || registry.get(makeKey(k, true));
     if (reg) {
       e.preventDefault();
       reg.handler(e);
@@ -66,7 +68,7 @@ export function useKeyboardShortcuts() {
   });
 
   function register(shortcut: ShortcutRegistration) {
-    registry.set(makeKey(shortcut.key, shortcut.meta), shortcut);
+    registry.set(makeKey(shortcut.key, shortcut.meta, shortcut.shift), shortcut);
   }
 
   function unregister(key: string, meta?: boolean) {

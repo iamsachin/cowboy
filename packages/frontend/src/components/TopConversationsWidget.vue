@@ -56,9 +56,12 @@
               </span>
             </td>
             <td class="w-full max-w-0">
-              <router-link :to="`/conversations/${row.id}`" class="block truncate hover:underline" @click.stop>
-                {{ cleanTitle(row.title ?? '') || 'Untitled' }}
-              </router-link>
+              <span class="flex items-center gap-2">
+                <AccountMark v-if="isCombined" :id="row.account" class="shrink-0" />
+                <router-link :to="`/conversations/${row.id}`" class="block truncate hover:underline" @click.stop>
+                  {{ cleanTitle(row.title ?? '') || 'Untitled' }}
+                </router-link>
+              </span>
             </td>
             <td class="whitespace-nowrap"><ProjectLink :name="row.project" /></td>
             <td class="text-right tabular-nums">
@@ -78,12 +81,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { useAccounts } from '../composables/useAccounts';
 import { useDateRange } from '../composables/useDateRange';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import type { ConversationListResponse } from '../types';
 import { cleanTitle } from '../utils/content-sanitizer';
 import { formatDay } from '../utils/dates';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
+import AccountMark from './AccountMark.vue';
 import LoadError from './LoadError.vue';
 import ProjectLink from './ProjectLink.vue';
 
@@ -91,6 +96,7 @@ type SortMode = 'cost' | 'tokens';
 const STORAGE_KEY = 'topConversations:sortMode';
 
 const router = useRouter();
+const { isCombined } = useAccounts();
 const { dateRange } = useDateRange();
 
 const sortMode = ref<SortMode>((localStorage.getItem(STORAGE_KEY) as SortMode) || 'cost');

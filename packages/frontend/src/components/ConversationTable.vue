@@ -17,6 +17,7 @@
           <col />
           <col class="w-24" />
           <col v-if="showAgent" class="w-32" />
+          <col v-if="isCombined" class="w-32" />
           <col class="w-36" />
           <col class="w-36" />
           <col class="w-24" />
@@ -25,15 +26,17 @@
         <thead>
           <tr>
             <th><span class="sr-only">Star</span></th>
+            <template v-for="col in columns" :key="col.field">
+            <th v-if="col.field === 'account'">Account</th>
             <SortHeader
-              v-for="col in columns"
-              :key="col.field"
+              v-else
               :label="col.label"
               :right="col.right"
               :active="sortField === col.field"
               :order="sortOrder"
               @sort="$emit('sort', col.field)"
             />
+            </template>
           </tr>
         </thead>
         <tbody :class="{ 'opacity-50 pointer-events-none': loading && data }">
@@ -87,6 +90,7 @@
               </td>
               <td class="whitespace-nowrap">{{ formatDay(row.date) }}</td>
               <td v-if="showAgent"><AgentBadge v-if="!row._isChild" :agent="row.agent" /></td>
+              <td v-if="isCombined"><AccountMark v-if="!row._isChild" :id="row.account" named class="max-w-full" /></td>
               <td class="truncate"><ProjectLink v-if="!row._isChild" :name="row.project" /></td>
               <td class="truncate" :title="row.model ?? ''">{{ row.model ?? 'Unknown' }}</td>
               <td class="text-right tabular-nums" :title="`${(row.inputTokens + row.outputTokens).toLocaleString('en-US')} tokens`">
@@ -140,11 +144,13 @@ import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import DOMPurify from 'dompurify';
 import { ChevronRight, Scissors, Bot as BotIcon } from '@lucide/vue';
+import AccountMark from './AccountMark.vue';
 import AgentBadge from './AgentBadge.vue';
 import LoadError from './LoadError.vue';
 import ProjectLink from './ProjectLink.vue';
 import SortHeader from './SortHeader.vue';
 import StarButton from './StarButton.vue';
+import { useAccounts } from '../composables/useAccounts';
 import { formatDay } from '../utils/dates';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
 import { cleanTitle } from '../utils/content-sanitizer';
@@ -172,6 +178,7 @@ defineEmits<{
 }>();
 
 const router = useRouter();
+const { isCombined } = useAccounts();
 
 const displayRows = computed(() => {
   if (!props.data) return [];
@@ -198,6 +205,7 @@ const columns = computed(() => [
   { field: 'title', label: 'Title' },
   { field: 'date', label: 'Date' },
   ...(props.showAgent ? [{ field: 'agent', label: 'Agent' }] : []),
+  ...(isCombined.value ? [{ field: 'account', label: 'Account' }] : []),
   { field: 'project', label: 'Project' },
   { field: 'model', label: 'Model' },
   { field: 'inputTokens', label: 'Tokens', right: true },

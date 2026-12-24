@@ -35,12 +35,11 @@ async fn trigger_ingestion(state: &AppState) {
     }
 }
 
-/// Starts the file watcher. Watches the given Claude Code path for JSONL file changes
+/// Starts the file watcher. Watches the folders for JSONL file changes
 /// and triggers ingestion after a debounce period.
 pub fn start_watcher(
     state: AppState,
-    claude_path: Option<String>,
-    claude_enabled: bool,
+    folders: Vec<String>,
 ) -> Result<FileWatcherHandle, notify::Error> {
     let (event_tx, mut event_rx) = mpsc::channel::<notify::Event>(100);
 
@@ -52,24 +51,10 @@ pub fn start_watcher(
         }
     })?;
 
-    // Determine default paths
-    let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-
-    // Watch Claude Code path
-    if claude_enabled {
-        let claude_dir = claude_path
-            .as_ref()
-            .map(|p| expand_tilde(p, &home))
-            .unwrap_or_else(|| home.join(".claude/projects"));
-
-        if claude_dir.is_dir() {
-            if let Err(e) = watcher.watch(&claude_dir, RecursiveMode::Recursive) {
-                eprintln!("Failed to watch Claude Code path {:?}: {}", claude_dir, e);
-            } else {
-                println!("Watching Claude Code: {:?}", claude_dir);
-            }
-        } else {
-            eprintln!("Claude Code path not found: {:?}", claude_dir);
+    for folder in &folders {
+        match watcher.watch(Path::new(folder), RecursiveMode::Recursive) {
+            Ok(()) => println!("Watching Claude Code: {folder}"),
+            Err(e) => eprintln!("Failed to watch Claude Code path {folder}: {e}"),
         }
     }
 
@@ -128,15 +113,6 @@ pub fn start_watcher(
         _watcher: watcher,
         shutdown_tx: Some(shutdown_tx),
     })
-}
-
-/// Expands a tilde prefix in a path string.
-fn expand_tilde(path: &str, home: &Path) -> std::path::PathBuf {
-    if path.starts_with("~/") || path == "~" {
-        home.join(&path[2..])
-    } else {
-        std::path::PathBuf::from(path)
-    }
 }
 
 #[cfg(test)]

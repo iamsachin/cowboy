@@ -131,7 +131,7 @@ fn read_events(conn: &Connection, since: &str) -> rusqlite::Result<Vec<Event>> {
                 AND m.content NOT LIKE '<artifact-content%' AND m.content NOT LIKE '[Image: original%'
                 AND m.content NOT LIKE 'Base directory for this skill:%'
                 AND m.content NOT LIKE 'This session is being continued%',
-            chats.top AND EXISTS (SELECT 1 FROM tool_calls t WHERE t.conversation_id = chats.id AND t.message_id = m.id AND t.name IN ('AskUserQuestion', 'ExitPlanMode'))
+            chats.top AND m.id IN (SELECT message_id FROM tool_calls WHERE conversation_id IN (SELECT id FROM chats) AND name IN ('AskUserQuestion', 'ExitPlanMode'))
         FROM chats JOIN messages m ON m.conversation_id = chats.id
         WHERE m.created_at >= ?1
         ORDER BY 1, 3",
@@ -191,7 +191,7 @@ fn read_running(conn: &Connection) -> rusqlite::Result<Vec<RunningChat>> {
     let mut last = conn.prepare(
         "SELECT created_at, role = 'assistant' AND COALESCE(content, '') != ''
             AND NOT EXISTS (SELECT 1 FROM tool_calls t WHERE t.conversation_id = ?1 AND t.message_id = m.id)
-        FROM messages m WHERE conversation_id = ?1 ORDER BY created_at DESC LIMIT 1",
+        FROM (SELECT id, role, content, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC LIMIT 1) m",
     )?;
     ids.into_iter()
         .map(|id| {
@@ -238,7 +238,8 @@ async fn today(
                         THEN COALESCE(json_extract(input, '$.file_path'), json_extract(input, '$.notebook_path')) END),
                     COUNT(CASE WHEN name = 'Bash' THEN 1 END),
                     COUNT(CASE WHEN name = 'Bash' AND status = 'error' THEN 1 END)
-                FROM tool_calls WHERE created_at >= ?1",
+                FROM tool_calls
+                WHERE conversation_id IN (SELECT id FROM conversations WHERE updated_at >= ?1) AND created_at >= ?1",
                 params![since],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;

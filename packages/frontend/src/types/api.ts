@@ -39,8 +39,40 @@ export interface OverviewStats {
 
 export interface UsageWindowResponse {
   current: { start: string; end: string; tokens: number; cost: number } | null;
+  /** Cost so far in the current window, every 5 minutes with use */
+  points: { at: string; cost: number }[];
   peakCost: number;
   monthCost: number;
+}
+
+export interface AgentStep {
+  name: string;
+  /** What the step is about: a description, path, search or address */
+  detail: string | null;
+  at: string;
+  /** Null while it is still going */
+  status: string | null;
+}
+
+export interface RunningChat {
+  id: string;
+  /** Newest first */
+  steps: AgentStep[];
+  /** Set when the last message is an answer without further steps */
+  answeredAt: string | null;
+  lastAt: string | null;
+}
+
+export interface TodayResponse {
+  projects: { project: string; runs: { start: string; end: string }[] }[];
+  /** Longest stretch an agent worked without the user writing or answering */
+  longestRunMs: number;
+  filesChanged: number;
+  commands: number;
+  commandsFailed: number;
+  /** Average cost by this time of day, over the days with use in the last 30 days */
+  usualCost: number | null;
+  running: RunningChat[];
 }
 
 export interface TimeSeriesPoint {

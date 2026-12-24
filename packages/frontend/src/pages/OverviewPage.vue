@@ -16,7 +16,7 @@
     </div>
 
     <!-- KPI cards -->
-    <div v-else-if="!isEmpty" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div v-else-if="!isEmpty" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:max-xl:*:px-4 lg:max-xl:[&_.stat-value]:text-2xl">
       <KpiCard
         title="Total Tokens"
         value="--"

@@ -1,6 +1,6 @@
 <template>
   <div class="px-4 pt-2 pb-4 space-y-4">
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-3" data-tauri-drag-region="deep">
       <h1 class="text-2xl font-bold">Memory</h1>
       <button class="btn btn-ghost btn-sm btn-square" aria-label="Reload memory" title="Reload memory" @click="reload">
         <RefreshCw class="w-4 h-4" :class="loading ? 'animate-spin' : ''" aria-hidden="true" />

@@ -31,7 +31,10 @@
         "minWidth": 720,
         "height": 800,
         "center": true,
-        "decorations": true
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 12, "y": 21 }
       },
       {
         "label": "tray-panel",

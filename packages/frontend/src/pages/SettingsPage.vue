@@ -1,6 +1,6 @@
 <template>
   <div class="px-4 pt-2 pb-4 space-y-4">
-    <h1 class="text-2xl font-bold">Settings</h1>
+    <h1 class="text-2xl font-bold" data-tauri-drag-region>Settings</h1>
 
     <LoadError v-if="error" what="settings" @retry="reload" />
     <div v-else-if="!settings" class="flex justify-center py-12">

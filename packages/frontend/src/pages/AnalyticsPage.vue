@@ -1,6 +1,6 @@
 <template>
   <div class="px-4 pt-2 pb-4 space-y-4">
-    <div class="flex items-center justify-between flex-wrap gap-2">
+    <div class="flex items-center justify-between flex-wrap gap-2" data-tauri-drag-region="deep">
       <div class="flex items-baseline gap-3">
         <h1 class="text-2xl font-bold">Analytics</h1>
         <span v-if="toolStats.updatedAt.value" class="text-xs text-base-content/70">Updated {{ relativeDate(toolStats.updatedAt.value, now) }}</span>

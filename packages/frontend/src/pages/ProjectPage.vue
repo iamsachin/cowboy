@@ -1,7 +1,7 @@
 <template>
   <div class="px-4 pt-2 pb-4 space-y-4">
     <BackButton />
-    <div class="flex items-center justify-between flex-wrap gap-2">
+    <div class="flex items-center justify-between flex-wrap gap-2" data-tauri-drag-region="deep">
       <h1 class="text-2xl font-bold break-all">{{ name }}</h1>
       <div class="flex items-center flex-wrap gap-2">
         <DateRangeFilter />

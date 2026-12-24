@@ -24,7 +24,7 @@
       <!-- Success state -->
       <template v-else-if="data">
         <!-- Back link -->
-        <div class="flex items-center gap-1 mb-4">
+        <div class="flex items-center gap-1 mb-4" data-tauri-drag-region="deep">
           <BackButton />
           <router-link
             v-if="data.conversation.parentConversationId"
@@ -118,7 +118,7 @@
       v-if="timelineShown"
       ref="timelinePanelRef"
       :style="{ left: timelineLeft + 'px', width: timelineWidth + 'px' }"
-      class="fixed top-[62px] h-[calc(100vh-62px-16px)] overflow-y-auto thin-scrollbar border border-base-300 bg-base-100 z-20 rounded-xl shadow-lg transition-[left,opacity] duration-200 ease-out"
+      class="fixed top-[calc(var(--card-top)+62px)] h-[calc(100vh-var(--card-top)-86px)] overflow-y-auto thin-scrollbar border border-base-300 bg-base-100 z-20 rounded-xl shadow-lg transition-[left,opacity] duration-200 ease-out"
       :class="timelineReady ? 'opacity-100' : 'opacity-0'">
         <div v-if="narrow" class="sticky top-0 z-20 flex items-center justify-between bg-base-100 px-4 py-1 text-xs text-base-content/70">
           Timeline
@@ -238,30 +238,30 @@ const timelineReady = ref(false);
 function updateTimelineLeft() {
   narrow.value = window.innerWidth < NARROW;
   if (!pageRef.value) return;
+  const cardRight = scrollContainer.value?.getBoundingClientRect().right ?? window.innerWidth;
   if (narrow.value) {
     // Over the page, at its right edge
     timelineWidth.value = 280;
-    timelineLeft.value = window.innerWidth - 280 - 24;
+    timelineLeft.value = cardRight - 280 - 16;
     return;
   }
   const rect = pageRef.value.getBoundingClientRect();
   const contentRight = rect.right;
-  const viewportWidth = window.innerWidth;
-  const spaceRight = viewportWidth - contentRight;
+  const spaceRight = cardRight - contentRight;
 
   const MIN_TIMELINE = 220;
   // Compute ideal timeline width from available right-side space
   const idealWidth = Math.min(260, Math.max(MIN_TIMELINE, spaceRight - 32));
 
   // If natural space is insufficient for even a minimum-width timeline,
-  // force the timeline to a minimum width and position it at the viewport edge
+  // force the timeline to a minimum width and position it at the card's edge
   const GAP = 16; // breathing space between content and timeline
 
   if (spaceRight < MIN_TIMELINE + GAP) {
-    // Not enough natural space — timeline will be placed at viewport right edge
+    // Not enough natural space — timeline will be placed at the card's right edge
     // The paddingRight on the outer div will push content left to make room
     timelineWidth.value = MIN_TIMELINE;
-    timelineLeft.value = viewportWidth - MIN_TIMELINE - 8;
+    timelineLeft.value = cardRight - MIN_TIMELINE - 8;
   } else {
     timelineWidth.value = idealWidth;
     timelineLeft.value = contentRight + (spaceRight - timelineWidth.value) / 2 - 8;

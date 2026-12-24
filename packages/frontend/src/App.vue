@@ -5,7 +5,7 @@
   </template>
 
   <!-- Splash screen while backend is starting -->
-  <div v-else-if="!backendReady" class="flex items-center justify-center h-screen bg-base-100 text-base-content">
+  <div v-else-if="!backendReady" class="flex items-center justify-center h-screen bg-base-100 text-base-content" data-tauri-drag-region="deep">
     <div class="text-center">
       <img src="/cowboy-icon.png" alt="Cowboy" class="w-24 h-24 mx-auto mb-6 rounded-2xl" />
       <p v-if="!startupError" class="text-base text-base-content/70 animate-pulse">{{ loadingQuip }}</p>

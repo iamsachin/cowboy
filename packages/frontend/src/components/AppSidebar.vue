@@ -1,10 +1,16 @@
 <template>
   <aside
     class="bg-base-200 h-screen flex flex-col transition-all duration-200 shrink-0"
-    :class="collapsed ? 'w-16' : 'w-60'"
+    :class="collapsed ? 'w-20' : 'w-60'"
   >
-    <!-- Header (below traffic light padding) -->
-    <div class="p-3 border-b border-base-300" :class="collapsed ? 'flex flex-col items-center gap-2' : 'flex items-center justify-between'">
+    <!-- The macOS window buttons sit on this line -->
+    <div class="h-10 shrink-0 flex items-center justify-end px-2" data-tauri-drag-region>
+      <button v-if="!collapsed" class="btn btn-ghost btn-sm btn-square" aria-label="Collapse sidebar" title="Collapse sidebar" @click="collapsed = true">
+        <PanelLeftClose class="w-4 h-4" aria-hidden="true" />
+      </button>
+    </div>
+
+    <div class="px-3 pb-2" :class="collapsed ? 'flex flex-col items-center gap-2' : ''" data-tauri-drag-region="deep">
       <div v-if="!collapsed" class="flex items-center gap-2.5">
         <img src="/cowboy-icon.png" alt="Cowboy" class="w-8 h-8 rounded-lg" />
         <div class="flex flex-col">
@@ -13,12 +19,8 @@
         </div>
       </div>
       <img v-if="collapsed" src="/cowboy-icon.png" alt="Cowboy" class="w-8 h-8 rounded-lg" />
-      <button
-        class="btn btn-ghost btn-sm btn-square"
-        @click="collapsed = !collapsed"
-        :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-      >
-        <component :is="collapsed ? ChevronRight : ChevronLeft" class="w-4 h-4" />
+      <button v-if="collapsed" class="btn btn-ghost btn-sm btn-square" aria-label="Expand sidebar" title="Expand sidebar" @click="collapsed = false">
+        <PanelLeftOpen class="w-4 h-4" aria-hidden="true" />
       </button>
     </div>
 
@@ -70,8 +72,8 @@ import {
   BarChart3,
   Settings,
   Brain,
-  ChevronLeft,
-  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from '@lucide/vue';
 
 const collapsed = ref(localStorage.getItem('sidebar-collapsed') === 'true');

@@ -1,14 +1,20 @@
 <template>
-  <div class="flex h-screen bg-base-300">
+  <!-- The page is a card on the window. --card-top: where it starts, for what is fixed on top of it -->
+  <div class="flex h-screen bg-base-200" :style="{ '--card-top': sidebarHidden ? '40px' : '8px' }" data-tauri-drag-region>
     <AppSidebar v-show="!sidebarHidden" />
-    <main ref="mainRef" class="flex-1 overflow-y-auto relative">
-      <div v-if="sidebarHidden" class="px-4 pt-2">
-        <button class="btn btn-ghost btn-sm" @click="sidebarHidden = false">
-          <PanelLeftOpen class="w-4 h-4" aria-hidden="true" />
-          Show sidebar
-          <kbd class="kbd kbd-xs">⌘ B</kbd>
-        </button>
-      </div>
+    <!-- Without the sidebar, the window buttons sit in this line; pl-20 leaves room for them -->
+    <div v-if="sidebarHidden" class="fixed top-0 inset-x-0 h-10 pl-20 flex items-center" data-tauri-drag-region>
+      <button class="btn btn-ghost btn-sm" @click="sidebarHidden = false">
+        <PanelLeftOpen class="w-4 h-4" aria-hidden="true" />
+        Show sidebar
+        <kbd class="kbd kbd-xs">⌘ B</kbd>
+      </button>
+    </div>
+    <main
+      ref="mainRef"
+      class="flex-1 min-w-0 overflow-y-auto relative mt-(--card-top) mr-2 mb-2 rounded-xl border border-base-content/10 bg-base-300"
+      :class="{ 'ml-2': sidebarHidden }"
+    >
       <slot />
     </main>
     <ShortcutCheatSheet />

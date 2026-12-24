@@ -7,6 +7,7 @@ use tokio_rusqlite::Connection;
 use tower_http::cors::CorsLayer;
 
 use crate::analytics;
+use crate::today;
 use crate::conversations;
 use crate::ingestion;
 use crate::memory;
@@ -54,6 +55,7 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
         .route("/api/health", get(health))
         .merge(conversations::routes())
         .merge(analytics::routes())
+        .merge(today::routes())
         .merge(settings::routes())
         .merge(memory::routes())
         .merge(ingestion::routes())

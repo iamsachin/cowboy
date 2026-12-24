@@ -22,6 +22,14 @@ fn set_tray_pinned(pinned: bool) {
     TRAY_PANEL_PINNED.store(pinned, Ordering::Relaxed);
 }
 
+/// The menu bar panel is only as high as its content, so clicks below it reach the apps behind it.
+#[tauri::command]
+fn fit_tray_panel(app: tauri::AppHandle, height: f64) {
+    if let Some(panel) = app.get_webview_window("tray-panel") {
+        let _ = panel.set_size(tauri::LogicalSize::new(420.0, height));
+    }
+}
+
 /// Brings the main window forward, on `path` if one is given. Done here because the menu bar panel
 /// has no permission to control other windows.
 #[tauri::command]
@@ -113,6 +121,7 @@ mod pricing;
 mod server;
 mod memory;
 mod settings;
+mod today;
 mod watcher;
 mod websocket;
 
@@ -233,6 +242,7 @@ pub fn run() {
             show_main_window,
             notify,
             set_tray_pinned,
+            fit_tray_panel,
             open_release_page,
             check_update,
             install_update

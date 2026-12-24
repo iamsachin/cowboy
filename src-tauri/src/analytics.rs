@@ -778,10 +778,18 @@ struct UsageWindow {
     cost: f64,
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+struct UsagePoint {
+    at: DateTime<Utc>,
+    cost: f64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UsageWindowResponse {
     current: Option<UsageWindow>,
+    /// Cost so far in the current window, every 5 minutes with use
+    points: Vec<UsagePoint>,
     /// Most expensive earlier window in the last 30 days
     peak_cost: f64,
     month_cost: f64,
@@ -814,6 +822,21 @@ fn group_windows(rows: impl IntoIterator<Item = (DateTime<Utc>, i64, f64)>) -> V
     windows
 }
 
+/// Running total of the cost since `start`, with one point for every 5 minutes with use.
+fn cost_points(rows: &[(DateTime<Utc>, i64, f64)], start: DateTime<Utc>) -> Vec<UsagePoint> {
+    let mut points: Vec<UsagePoint> = Vec::new();
+    let mut total = 0.0;
+    for (at, _, cost) in rows.iter().filter(|r| r.0 >= start) {
+        total += cost;
+        let slot = at.duration_trunc(Duration::minutes(5)).unwrap_or(*at);
+        match points.last_mut() {
+            Some(p) if p.at >= slot => *p = UsagePoint { at: *at, cost: total },
+            _ => points.push(UsagePoint { at: *at, cost: total }),
+        }
+    }
+    points
+}
+
 async fn usage_window(
     State(state): State<AppState>,
     Query(params): Query<UsageWindowParams>,
@@ -843,10 +866,11 @@ async fn usage_window(
         .await?;
 
     let month_cost = rows.iter().filter(|r| r.0 >= params.month_start).map(|r| r.2).sum();
-    let mut windows = group_windows(rows);
+    let mut windows = group_windows(rows.iter().copied());
     let current = windows.pop_if(|w| w.end > now);
+    let points = current.as_ref().map_or(vec![], |w| cost_points(&rows, w.start));
     let peak_cost = windows.iter().map(|w| w.cost).fold(0.0, f64::max);
-    Ok(Json(UsageWindowResponse { current, peak_cost, month_cost }))
+    Ok(Json(UsageWindowResponse { current, points, peak_cost, month_cost }))
 }
 
 // ── Top Sub-agent-heavy Conversations (IMPR-9) ────────────────────────
@@ -1010,6 +1034,16 @@ mod tests {
         assert_eq!(got, [(at("09:00:00"), 3.0), (at("14:00:00"), 4.0), (at("22:00:00"), 8.0)]);
         assert_eq!(windows[0].end, at("14:00:00"));
         assert_eq!(windows[0].tokens, 20);
+    }
+
+    #[test]
+    fn adds_up_the_cost_every_five_minutes() {
+        let at = |t: &str| format!("2026-11-01T{t}Z").parse::<DateTime<Utc>>().unwrap();
+        let rows = [(at("08:59:00"), 1, 9.0), (at("09:01:00"), 1, 1.0), (at("09:04:00"), 1, 2.0), (at("09:06:00"), 1, 4.0)];
+        assert_eq!(cost_points(&rows, at("09:00:00")), [
+            UsagePoint { at: at("09:04:00"), cost: 3.0 },
+            UsagePoint { at: at("09:06:00"), cost: 7.0 },
+        ]);
     }
 
     #[tokio::test]

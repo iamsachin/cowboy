@@ -10,6 +10,7 @@ use crate::analytics;
 use crate::today;
 use crate::conversations;
 use crate::ingestion;
+use crate::limits;
 use crate::memory;
 use crate::settings;
 use crate::ingestion::SharedStatus;
@@ -56,6 +57,7 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
         .merge(conversations::routes())
         .merge(analytics::routes())
         .merge(today::routes())
+        .merge(limits::routes())
         .merge(settings::routes())
         .merge(memory::routes())
         .merge(ingestion::routes())

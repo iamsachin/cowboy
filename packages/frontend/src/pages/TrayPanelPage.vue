@@ -17,17 +17,17 @@
         <div class="min-h-0 overflow-y-auto divide-y divide-base-300">
           <LoadError v-if="todayError || error" class="px-3" what="today" @retry="retry" />
           <template v-else>
-            <TrayDay v-if="today" :projects="today.projects" :now="now" />
-            <TrayWindow v-if="usage" :usage="usage" :now="now" :running="running.length > 0" />
-            <section v-if="today" class="px-4 py-4">
-              <h2 class="text-[13px] font-semibold">Today in numbers</h2>
-              <dl class="flex justify-between gap-2 mt-3">
+            <!-- Without Claude's own numbers, Cowboy's estimate of the 5-hour window -->
+            <TrayLimits v-if="currentLimits.length" :limits="currentLimits" :updatedAt="limits!.updatedAt!" :now="now" />
+            <TrayWindow v-else-if="usage && limitsChecked" :usage="usage" :now="now" :running="running.length > 0" />
+            <TrayDay v-if="today" :projects="today.projects" :now="now">
+              <dl class="flex justify-between gap-2 mt-4">
                 <div v-for="n in numbers" :key="n.label" class="flex flex-col-reverse gap-0.5" :title="n.title">
                   <dt class="text-[11.5px] text-base-content/70">{{ n.label }}</dt>
                   <dd class="text-[15px] font-bold tabular-nums">{{ n.value }}</dd>
                 </div>
               </dl>
-            </section>
+            </TrayDay>
             <section v-if="data">
               <div class="flex items-baseline justify-between px-4 pt-4 pb-1">
                 <h2 class="text-[13px] font-semibold">Running now</h2>
@@ -92,11 +92,12 @@ import LoadError from '../components/LoadError.vue';
 import TrayChat from '../components/TrayChat.vue';
 import TrayConversationView from '../components/TrayConversationView.vue';
 import TrayDay from '../components/TrayDay.vue';
+import TrayLimits from '../components/TrayLimits.vue';
 import TrayWindow from '../components/TrayWindow.vue';
 import { useLiveFetch } from '../composables/useLiveFetch';
 import { useUsageWindow } from '../composables/useUsageWindow';
 import type { ConversationListResponse, OverviewStats } from '../types';
-import type { TodayResponse } from '../types/api';
+import type { LimitsResponse, TodayResponse } from '../types/api';
 import { cleanTitle } from '../utils/content-sanitizer';
 import { formatSpan, localDay } from '../utils/dates';
 import { formatCost } from '../utils/format-tokens';
@@ -105,7 +106,7 @@ const selectedId = ref<string | null>(null);
 const pinned = ref(false);
 
 /** Leaves room for the menu bar on small screens; longer content scrolls. */
-const MAX_HEIGHT = Math.min(900, window.screen.availHeight - 40);
+const MAX_HEIGHT = Math.min(950, window.screen.availHeight - 40);
 
 const { data, error, reload } = useLiveFetch<ConversationListResponse>(
   () => '/api/analytics/conversations?from=2020-01-01&limit=10&sort=updated&order=desc',
@@ -120,6 +121,13 @@ const { data: overview } = useLiveFetch<OverviewStats>(() => `/api/analytics/ove
 const { data: today, error: todayError, reload: reloadToday } = useLiveFetch<TodayResponse>(
   () => `/api/analytics/today?dayStart=${new Date(`${day.value}T00:00:00`).toISOString()}`,
 );
+
+const { data: limits, error: limitsError, refresh: refreshLimits } = useLiveFetch<LimitsResponse>(() => '/api/limits');
+const limitsTimer = setInterval(refreshLimits, 60_000); // the file changes without a live update
+onUnmounted(() => clearInterval(limitsTimer));
+const limitsChecked = computed(() => limits.value !== null || limitsError.value !== null);
+/** After its reset, the last known percentage says nothing any more. */
+const currentLimits = computed(() => (limits.value?.limits ?? []).filter((l) => Date.parse(l.resetsAt) > now.value));
 
 function retry() {
   reload();

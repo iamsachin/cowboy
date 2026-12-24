@@ -1,4 +1,4 @@
-import type { AgentStep, RunningChat, TodayResponse } from '../types/api';
+import type { AgentStep, RunningChat, TodayResponse, UsageLimit } from '../types/api';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -129,4 +129,19 @@ export function dayChart(projects: TodayResponse['projects'], now: number, time:
 export function windowPace(cost: number, start: number, end: number, now: number): number | null {
   const passed = Math.min(now, end) - start;
   return passed < HOUR / 4 ? null : (cost * (end - start)) / passed;
+}
+
+/** How much of a limit's time had passed when it was read, and when it runs out if it goes on like that. */
+export function limitPace(limit: UsageLimit, readAt: number) {
+  const reset = Date.parse(limit.resetsAt);
+  const length = limit.group === 'session' ? 5 * HOUR : 7 * 24 * HOUR;
+  const start = reset - length;
+  const passed = Math.min(1, Math.max(0, (readAt - start) / length));
+  const runsOut = limit.percent > 0 ? start + ((readAt - start) * 100) / limit.percent : Infinity;
+  return {
+    passed: passed * 100,
+    /** Null when it lasts until the reset, or when it is too early to tell */
+    runsOut: passed >= 0.05 && runsOut < reset ? runsOut : null,
+    early: passed < 0.05,
+  };
 }

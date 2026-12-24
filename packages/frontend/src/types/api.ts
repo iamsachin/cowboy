@@ -63,6 +63,20 @@ export interface RunningChat {
   lastAt: string | null;
 }
 
+export interface UsageLimit {
+  group: 'session' | 'weekly';
+  /** The model it is for; null for all models */
+  name: string | null;
+  percent: number;
+  resetsAt: string;
+}
+
+export interface LimitsResponse {
+  /** Empty when no status line script saves them */
+  limits: UsageLimit[];
+  updatedAt: string | null;
+}
+
 export interface TodayResponse {
   projects: { project: string; runs: { start: string; end: string }[] }[];
   /** Longest stretch an agent worked without the user writing or answering */

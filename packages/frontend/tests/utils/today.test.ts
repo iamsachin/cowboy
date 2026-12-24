@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatLines, dayChart, stepLabel, windowPace } from '../../src/utils/today';
+import { chatLines, dayChart, limitPace, stepLabel, windowPace } from '../../src/utils/today';
 
 const at = (time: string) => new Date(`2026-12-25T${time}:00`).toISOString();
 const ms = (time: string) => Date.parse(at(time));
@@ -56,4 +56,20 @@ describe('dayChart', () => {
 it('windowPace carries the cost on to the end, but not from the first minutes', () => {
   expect(windowPace(10, ms('09:00'), ms('14:00'), ms('11:00'))).toBe(25);
   expect(windowPace(10, ms('09:00'), ms('14:00'), ms('09:05'))).toBeNull();
+});
+
+describe('limitPace', () => {
+  const limit = (percent: number, group: 'session' | 'weekly' = 'session') => ({ group, name: null, percent, resetsAt: at('14:00') });
+
+  it('says when a limit runs out before its reset', () => {
+    // 2 of 5 hours have passed
+    expect(limitPace(limit(50), ms('11:00'))).toMatchObject({ passed: 40, runsOut: ms('13:00') });
+    expect(limitPace(limit(30), ms('11:00')).runsOut).toBeNull();
+    expect(limitPace(limit(0), ms('11:00')).runsOut).toBeNull();
+    expect(limitPace(limit(50, 'weekly'), ms('14:00') - 3.5 * 24 * 60 * 60_000)).toMatchObject({ passed: 50, runsOut: null });
+  });
+
+  it('does not judge the first minutes', () => {
+    expect(limitPace(limit(5), ms('09:06'))).toMatchObject({ early: true, runsOut: null });
+  });
 });

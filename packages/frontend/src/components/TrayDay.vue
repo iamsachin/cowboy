@@ -28,6 +28,7 @@
         <span v-for="tick in chart.ticks" :key="tick.left" class="absolute top-1 -translate-x-1/2" :style="{ left: `${tick.left}%` }">{{ tick.label }}</span>
       </div>
     </template>
+    <slot />
   </section>
 </template>
 

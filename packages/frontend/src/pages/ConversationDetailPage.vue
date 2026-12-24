@@ -249,12 +249,12 @@ function updateTimelineLeft() {
   const viewportWidth = window.innerWidth;
   const spaceRight = viewportWidth - contentRight;
 
+  const MIN_TIMELINE = 220;
   // Compute ideal timeline width from available right-side space
-  const idealWidth = Math.min(260, Math.max(180, spaceRight - 32));
+  const idealWidth = Math.min(260, Math.max(MIN_TIMELINE, spaceRight - 32));
 
   // If natural space is insufficient for even a minimum-width timeline,
   // force the timeline to a minimum width and position it at the viewport edge
-  const MIN_TIMELINE = 180;
   const GAP = 16; // breathing space between content and timeline
 
   if (spaceRight < MIN_TIMELINE + GAP) {
@@ -352,11 +352,11 @@ async function handleSubagentJump(toolCallId: string): Promise<void> {
   await handleTimelineNavigate(evt.key, evt.turnIndex, evt.parentKey);
 }
 
-// The turn being read, or the closest one before it that the timeline lists
+// The turn being read, or the closest one before it that the timeline lists; the first one above all of them
 const activeKey = computed(() => {
   if (clickedKey.value) return clickedKey.value;
   const index = detailRef.value?.currentIndex ?? -1;
-  let key: string | null = null;
+  let key: string | null = timelineEvents.value[0]?.key ?? null;
   for (const event of timelineEvents.value) {
     if (event.turnIndex > index) break;
     if (!event.parentKey) key = event.key;

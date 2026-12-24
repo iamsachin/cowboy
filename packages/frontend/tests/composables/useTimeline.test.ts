@@ -190,7 +190,7 @@ describe('extractTimelineEvents', () => {
       makeAssistantGroup('a4', 'Opus 4', 0),
       makeAssistantGroup('a5', 'Sonnet 4', 0),
     ]);
-    expect(events.map((e) => e.model)).toEqual(['Opus 4', undefined, undefined, undefined, 'Sonnet 4']);
+    expect(events.map((e) => e.model)).toEqual([undefined, undefined, undefined, undefined, 'Sonnet 4']);
   });
 
   it('compaction label shows the size before and after', () => {
@@ -420,7 +420,9 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     const batches = events.filter(e => e.type === 'subagent-batch');
     expect(subs).toHaveLength(0);
     expect(batches).toHaveLength(1);
-    expect(batches[0].label).toBe('2 sub-agents \u00b7 2\u2713');
+    expect(batches[0].label).toBe('2 sub-agents, all done');
+    expect(batches[0].status).toBe('success');
+    expect(events[0].failed).toBeUndefined();
     expect(batches[0].batchAggregate).toEqual({
       total: 2, success: 2, error: 0, interrupted: 0, running: 0, unmatched: 0, missing: 0,
     });
@@ -439,7 +441,9 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     const events = extractTimelineEvents(turns);
     const batches = events.filter(e => e.type === 'subagent-batch');
     expect(batches).toHaveLength(1);
-    expect(batches[0].label).toBe('3 sub-agents \u00b7 1\u2713 1\u2717 1\u27F3');
+    expect(batches[0].label).toBe('3 sub-agents, 1 failed, 1 running');
+    expect(batches[0].status).toBe('error');
+    expect(events[0].failed).toBe(1);
     expect(batches[0].batchAggregate).toEqual({
       total: 3, success: 1, error: 1, interrupted: 0, running: 1, unmatched: 0, missing: 0,
     });
@@ -494,7 +498,7 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     expect(batches[0].batchAggregate).toEqual({
       total: 2, success: 0, error: 1, interrupted: 1, running: 0, unmatched: 0, missing: 0,
     });
-    expect(batches[0].label).toBe('2 sub-agents \u00b7 1\u2717 1\u23F8\uFE0E');
+    expect(batches[0].label).toBe('2 sub-agents, 1 failed, 1 interrupted');
   });
 
   it('solo subagent event shape is unchanged (regression guard: status/subagentConversationId/subagentLinkAttempted still populated)', () => {
@@ -545,7 +549,7 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     expect(batches[0].batchAggregate).toEqual({
       total: 2, success: 0, error: 0, interrupted: 0, running: 0, unmatched: 1, missing: 1,
     });
-    expect(batches[0].label).toBe('2 sub-agents \u00b7 1? 1\u26A0');
+    expect(batches[0].label).toBe('2 sub-agents, 1 log missing, 1 not found');
   });
 });
 

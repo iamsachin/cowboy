@@ -65,3 +65,15 @@ export function formatSpan(ms: number): string {
   if (h < 24) return min % 60 ? `${h}h ${min % 60}m` : `${h}h`;
   return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h / 24}d`;
 }
+
+/** Hours and minutes without AM or PM, for narrow columns that show the full time elsewhere. */
+export function shortTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+    .formatToParts(at)
+    .filter((part) => part.type !== 'dayPeriod')
+    .map((part) => part.value)
+    .join('')
+    .trim();
+}

@@ -2,7 +2,7 @@ import { ref } from 'vue';
 import type { ToolCallRow } from '../types';
 import type { GroupedTurn } from './useGroupedTurns';
 import { stripXmlTags } from '../utils/content-sanitizer';
-import { answerStart } from '../utils/turn-helpers';
+import { answerStart, isFailedCall } from '../utils/turn-helpers';
 import { formatTokenCount } from '../utils/format-tokens';
 import { classifyGhostState } from '../utils/ghost-card-state';
 
@@ -24,12 +24,14 @@ export interface TimelineEvent {
   at: string;
   /** For subagent-batch events: what each sub-agent was asked to do. */
   detail?: string;
-  /** For assistant-group events: the model, only when it differs from the turn before. */
+  /** For assistant-group events: the model, only when it differs from the turn before. The page header names the first one. */
   model?: string;
   turnIndex: number;
   /** For subagent / subagent-batch events: the key of the parent assistant-group */
   parentKey?: string;
-  /** For subagent events only: the derived lifecycle status. Undefined for other event types. */
+  /** For assistant-group events: how many of its steps failed, when any did. */
+  failed?: number;
+  /** For subagent and subagent-batch events: how it went; for a batch, the state most worth noticing. */
   status?: 'success' | 'error' | 'interrupted' | 'running' | 'unmatched' | 'missing';
   /** For subagent events only: mirrors ToolCallRow.subagentConversationId for downstream consumers. */
   subagentConversationId?: string | null;
@@ -40,6 +42,15 @@ export interface TimelineEvent {
   /** For subagent-batch events only: tool_call ids of all siblings in source order. */
   batchToolCallIds?: string[];
 }
+
+/** What a batch's label names besides the successful ones, most important first. */
+const BATCH_STATUSES = [
+  ['error', 'failed'],
+  ['running', 'running'],
+  ['interrupted', 'interrupted'],
+  ['missing', 'log missing'],
+  ['unmatched', 'not found'],
+] as const;
 
 /** The timeline shows two lines, so more text than that is never seen. */
 function shortLabel(text: string): string {
@@ -87,12 +98,14 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
       });
     } else if (turn.type === 'assistant-group') {
       const groupKey = turn.turns[0].message.id;
+      const failed = turn.turns.reduce((n, t) => n + t.toolCalls.filter(isFailedCall).length, 0);
       events.push({
         key: groupKey,
         type: 'assistant-group',
         label: answerStart(turn),
         at: turn.firstTimestamp,
-        ...(turn.model && turn.model !== lastModel ? { model: turn.model } : {}),
+        ...(turn.model && lastModel && turn.model !== lastModel ? { model: turn.model } : {}),
+        ...(failed ? { failed } : {}),
         turnIndex: i,
       });
       lastModel = turn.model ?? lastModel;
@@ -134,19 +147,13 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
                   else aggregate.running += 1;
                 }
               }
-              const labelParts: string[] = [];
-              if (aggregate.success > 0) labelParts.push(`${aggregate.success}\u2713`);
-              if (aggregate.error > 0) labelParts.push(`${aggregate.error}\u2717`);
-              // U+FE0E keeps the pause sign as text instead of an emoji
-              if (aggregate.interrupted > 0) labelParts.push(`${aggregate.interrupted}\u23F8\uFE0E`);
-              if (aggregate.running > 0) labelParts.push(`${aggregate.running}\u27F3`);
-              if (aggregate.unmatched > 0) labelParts.push(`${aggregate.unmatched}?`);
-              if (aggregate.missing > 0) labelParts.push(`${aggregate.missing}\u26A0`);
-              const label = `${siblings.length} sub-agents \u00b7 ${labelParts.join(' ')}`;
+              const parts = BATCH_STATUSES.filter(([status]) => aggregate[status] > 0);
+              const rest = parts.map(([status, word]) => `${aggregate[status]} ${word}`).join(', ');
               events.push({
                 key: siblings[0].id,
                 type: 'subagent-batch',
-                label,
+                label: `${siblings.length} sub-agents, ${rest || 'all done'}`,
+                status: parts[0]?.[0] ?? 'success',
                 at: siblings[0].createdAt,
                 detail: siblings.map(subagentName).join(', '),
                 turnIndex: i,

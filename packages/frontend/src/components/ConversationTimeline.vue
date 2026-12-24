@@ -1,38 +1,38 @@
 <template>
-  <div class="px-4 py-2">
+  <div class="py-2.5 pr-2.5 pl-1">
     <div class="relative">
-      <!-- Vertical line connector -->
-      <div class="timeline-connector absolute left-[14px] top-2 bottom-2 w-px bg-base-content/20"></div>
-      <!-- Event items -->
+      <!-- The rail, behind the middle of the dots -->
+      <div class="absolute left-[50px] top-3 bottom-3 w-px bg-base-content/20" aria-hidden="true"></div>
       <button
         v-for="(event, idx) in events"
         :key="event.key"
         :data-timeline-key="event.key"
-        class="relative w-full flex items-start gap-2 py-1.5 px-1 rounded text-left cursor-pointer hover:bg-base-200 transition-colors"
-        :class="{ 'bg-primary/10': event.key === activeKey }"
+        class="relative w-full grid grid-cols-[36px_15px_minmax(0,1fr)_auto] gap-x-1.5 py-1 pr-1.5 rounded-lg text-left text-xs leading-[18px] cursor-pointer hover:bg-base-200 transition-colors"
+        :class="{ 'bg-primary/15': event.key === activeKey, 'mt-2.5': event.type === 'user' && idx > 0 }"
         :aria-current="event.key === activeKey ? 'location' : undefined"
-        :title="event.detail ? `${event.label}\n${event.detail}` : event.label"
+        :title="tooltip(event)"
         @click="$emit('navigate', event.key, event.turnIndex, event.parentKey)"
       >
-        <!-- Icon -->
-        <div class="relative z-10 mt-0.5 w-[20px] h-[20px] shrink-0 flex items-center justify-center bg-base-100 rounded-full">
-          <component
-            :is="iconConfig(event).icon"
-            :size="14"
+        <time v-if="event.type === 'user'" :datetime="event.at" class="col-start-1 text-right text-[11px] text-base-content/70 tabular-nums whitespace-nowrap">{{ shortTime(event.at) }}</time>
+        <span class="col-start-2 h-[18px] flex items-center justify-center">
+          <span class="rounded-full bg-base-100 p-0.5" :class="{ 'pulse-icon': event.status === 'running' || (isActive && idx === events.length - 1) }">
+            <component :is="icon(event)!.is" v-if="icon(event)" :size="13" :class="icon(event)!.color" aria-hidden="true" />
+            <span v-else class="block rounded-full" :class="event.type === 'user' ? 'size-[9px] bg-primary' : 'size-[5px] bg-base-content/60'"></span>
+          </span>
+        </span>
+        <span class="col-start-3 min-w-0">
+          <span v-if="event.type === 'user'" class="sr-only">You: </span>
+          <span v-if="event.model" class="block truncate font-mono text-[11px] text-base-content/70">{{ event.model }}</span>
+          <span
+            class="break-words"
             :class="[
-              iconConfig(event).colorClass,
-              (event.type === 'subagent' && event.status === 'running') || (isActive && idx === events.length - 1)
-                ? 'pulse-icon' : '',
+              event.type === 'user' ? 'font-semibold' : 'text-base-content/70',
+              event.type === 'assistant-group' || event.type === 'subagent' ? 'block truncate' : 'line-clamp-2',
             ]"
-          />
-        </div>
-        <!-- Label -->
-        <span class="min-w-0 flex-1">
-          <span v-if="event.model" class="block text-xs truncate leading-5 font-mono text-base-content/70">{{ event.model }}</span>
-          <!-- Two lines for what the user wrote and for sub-agents: these are what people look for -->
-          <span class="text-xs leading-5 break-words" :class="[labelClass(event), event.type === 'assistant-group' ? 'block truncate' : 'line-clamp-2']">{{ event.label }}</span>
-          <span v-if="event.detail" class="text-xs leading-5 line-clamp-2 text-base-content/70">{{ event.detail }}</span>
-          <time v-if="event.type !== 'assistant-group'" class="block text-[11px] leading-4 text-base-content/70 tabular-nums">{{ formatTime(event.at) }}</time>
+          >{{ event.label }}</span>
+        </span>
+        <span v-if="event.failed" class="col-start-4 self-end h-[18px] flex items-center">
+          <span class="rounded-full bg-error/15 px-1.5 text-[11px] leading-4 text-error whitespace-nowrap">{{ event.failed }} failed</span>
         </span>
       </button>
     </div>
@@ -40,12 +40,9 @@
 </template>
 
 <script setup lang="ts">
-import {
-  User, Bot, Minimize2, Workflow,
-  CheckCircle2, XCircle, AlertTriangle, HelpCircle, CirclePause,
-} from 'lucide-vue-next';
-import { formatTime } from '../utils/content-parser';
+import { Minimize2, Workflow, CheckCircle2, XCircle, AlertTriangle, HelpCircle, CirclePause } from 'lucide-vue-next';
 import type { TimelineEvent } from '../composables/useTimeline';
+import { shortTime } from '../utils/dates';
 
 defineProps<{
   events: TimelineEvent[];
@@ -57,49 +54,24 @@ defineEmits<{
   navigate: [key: string, turnIndex: number, parentKey?: string];
 }>();
 
-function iconConfig(event: TimelineEvent) {
-  switch (event.type) {
-    case 'user':
-      return { icon: User, colorClass: 'text-primary' };
-    case 'assistant-group':
-      return { icon: Bot, colorClass: 'text-secondary' };
-    case 'compaction':
-      return { icon: Minimize2, colorClass: 'text-base-content/70' };
-    case 'subagent':
-      switch (event.status) {
-        case 'success':
-          return { icon: CheckCircle2, colorClass: 'text-success' };
-        case 'error':
-          return { icon: XCircle, colorClass: 'text-error' };
-        case 'interrupted':
-          return { icon: CirclePause, colorClass: 'text-warning' };
-        case 'missing':
-          return { icon: AlertTriangle, colorClass: 'text-warning' };
-        case 'unmatched':
-          return { icon: HelpCircle, colorClass: 'text-base-content/70' };
-        case 'running':
-        default:
-          // 'running' OR legacy undefined (defensive: older event shapes)
-          return { icon: Workflow, colorClass: 'text-info' };
-      }
-    case 'subagent-batch':
-      return { icon: Workflow, colorClass: 'text-info' };
-  }
+const STATUS_ICONS = {
+  success: { is: CheckCircle2, color: 'text-success' },
+  error: { is: XCircle, color: 'text-error' },
+  interrupted: { is: CirclePause, color: 'text-warning' },
+  missing: { is: AlertTriangle, color: 'text-warning' },
+  unmatched: { is: HelpCircle, color: 'text-base-content/70' },
+  running: { is: Workflow, color: 'text-info' },
+};
+
+/** Messages and answers are plain dots; only sub-agents and compactions need an icon. */
+function icon(event: TimelineEvent) {
+  if (event.type === 'compaction') return { is: Minimize2, color: 'text-base-content/70' };
+  if (event.type === 'subagent' || event.type === 'subagent-batch') return STATUS_ICONS[event.status ?? 'running'];
+  return null;
 }
 
-function labelClass(event: TimelineEvent): string {
-  switch (event.type) {
-    case 'user':
-      return 'text-base-content font-medium';
-    case 'assistant-group':
-      return 'text-base-content/70';
-    case 'subagent':
-    case 'subagent-batch':
-      return 'text-info';
-    case 'compaction':
-      return 'text-base-content/70 italic';
-  }
-}
+const tooltip = (event: TimelineEvent) =>
+  [event.label, event.detail, new Date(event.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join('\n');
 </script>
 
 <style scoped>
@@ -110,14 +82,5 @@ function labelClass(event: TimelineEvent): string {
 @keyframes pulse-fade {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
-}
-
-.row-highlight {
-  animation: row-enter 2s ease-out;
-}
-
-@keyframes row-enter {
-  0% { background-color: oklch(0.85 0.1 142 / 0.3); }
-  100% { background-color: transparent; }
 }
 </style>

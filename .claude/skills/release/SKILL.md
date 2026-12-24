@@ -19,11 +19,11 @@ Build Cowboy locally, create GitHub Release with DMG, and update Homebrew tap.
    ```bash
    ./scripts/release.sh <version>
    ```
-   This does everything: builds the Tauri app, **signs the .app bundle with hardened runtime**, **notarizes and staples the .app** (so the ticket travels with the .app into /Applications), creates the DMG from the stapled .app, **codesigns the DMG**, **notarizes and staples the DMG**, creates GitHub Release with DMG attached, and updates the Homebrew tap (`iamsachin/homebrew-cowboy`).
+   This does everything: builds the Tauri app, **signs the .app bundle with hardened runtime**, **notarizes and staples the .app** (so the ticket travels with the .app into /Applications), creates the DMG from the stapled .app, **codesigns the DMG**, **notarizes and staples the DMG**, creates GitHub Release with the DMG, the signed in-app update (`.app.tar.gz`) and `latest.json` attached, and updates the Homebrew tap (`iamsachin/homebrew-cowboy`).
 
 ## After the script completes
 
-1. Verify GitHub Release: `gh release view v<version>`
+1. Verify GitHub Release: `gh release view v<version>` (it must include `latest.json`, or the in-app update check fails)
 2. Verify Homebrew tap: `gh repo view iamsachin/homebrew-cowboy --web` (check Formula/cowboy.rb)
 3. Report a summary table with GitHub Release URL and Homebrew status.
 
@@ -44,6 +44,8 @@ These must be set in `~/.zshrc` (the release script validates them before buildi
 | `APPLE_SIGN_IDENTITY` | Developer ID Application identity for codesigning (e.g., `Developer ID Application: Name (TEAMID)`) |
 | `APPLE_DEVELOPER_TEAM_ID` | 10-character Apple Developer Team ID |
 | `COWBOY_NOTARIZE_PROFILE` | Keychain profile name for `xcrun notarytool` (created via `xcrun notarytool store-credentials`) |
+
+The in-app update key is read from `~/.tauri/cowboy.key` (or the path in `COWBOY_UPDATER_KEY`). Never regenerate it: installed copies only accept updates signed by this key.
 
 To set up the notarization keychain profile for the first time:
 ```bash

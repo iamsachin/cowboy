@@ -247,14 +247,13 @@
 
           <div v-if="updateVersion" role="status" class="bg-base-300 rounded-lg p-4 space-y-3 text-sm">
             <p class="font-medium">Cowboy {{ updateVersion }} is available.</p>
-            <p>If you installed with Homebrew, run this in a terminal, then reopen Cowboy:</p>
             <div class="flex items-center gap-2">
-              <code class="bg-base-100 rounded px-2 py-1 select-all break-all">{{ BREW_COMMAND }}</code>
-              <button class="btn btn-ghost btn-xs btn-square" aria-label="Copy command" @click="copyBrewCommand">
-                <Copy class="w-3.5 h-3.5" />
+              <button class="btn btn-sm btn-primary" :disabled="installing" @click="installUpdate">
+                <Loader2 v-if="installing" class="w-4 h-4 animate-spin" />
+                {{ installing ? 'Installing…' : 'Install and restart' }}
               </button>
+              <button class="btn btn-sm btn-ghost" @click="openReleasePage">Open download page</button>
             </div>
-            <button class="btn btn-sm btn-primary" @click="openReleasePage">Open download page</button>
           </div>
         </div>
       </div>
@@ -266,7 +265,7 @@
 import { ref, watch, onBeforeUnmount } from 'vue';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
-import { useUpdateCheck, BREW_COMMAND } from '../composables/useUpdateCheck';
+import { useUpdateCheck } from '../composables/useUpdateCheck';
 import {
   Bot,
   RefreshCw,
@@ -274,7 +273,6 @@ import {
   Database,
   Trash2,
   RotateCcw,
-  Copy,
   Info,
 } from 'lucide-vue-next';
 
@@ -294,16 +292,15 @@ const {
 } = useSettings();
 
 const { success: toastSuccess, error: toastError } = useToast();
-const { currentVersion, updateVersion, checking, checkForUpdates, openReleasePage } = useUpdateCheck();
-
-async function copyBrewCommand() {
-  try {
-    await navigator.clipboard.writeText(BREW_COMMAND);
-    toastSuccess('Copied');
-  } catch {
-    toastError('Could not copy. Select the command instead.');
-  }
-}
+const {
+  currentVersion,
+  updateVersion,
+  checking,
+  installing,
+  checkForUpdates,
+  installUpdate,
+  openReleasePage,
+} = useUpdateCheck();
 
 // Countdown confirmation state
 const countdownAction = ref<string | null>(null);

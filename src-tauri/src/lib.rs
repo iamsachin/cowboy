@@ -5,6 +5,7 @@ use tauri::{
     Emitter, Manager, PhysicalPosition, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,6 +31,28 @@ fn open_release_page() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+async fn find_update(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    updater.check().await.map_err(|e| e.to_string())
+}
+
+/// Returns the newer version, if there is one.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(find_update(&app).await?.map(|u| u.version))
+}
+
+/// Downloads the update, checks its signature, replaces the app and restarts it.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let update = find_update(&app).await?.ok_or("No update found")?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart()
+}
+
 mod analytics;
 mod conversations;
 mod db;
@@ -48,6 +71,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // Get the macOS app data directory: ~/Library/Application Support/cowboy/
             let app_data_dir = app.path().app_data_dir().expect("failed to resolve app data dir");
@@ -150,7 +174,13 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![quit_app, set_tray_pinned, open_release_page])
+        .invoke_handler(tauri::generate_handler![
+            quit_app,
+            set_tray_pinned,
+            open_release_page,
+            check_update,
+            install_update
+        ])
         // Window events: close-to-tray + tray panel auto-hide on blur
         .on_window_event(|window, event| {
             match event {

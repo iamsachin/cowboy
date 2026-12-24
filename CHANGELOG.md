@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.8.0
+
+- Install updates from inside the app: "Check for updates" now offers "Install and restart"
+
 ## v3.7.0
 
 Cowboy re-reads the logs still on your Mac once after this update.

@@ -15,7 +15,7 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [OPTIONS] <version>
 
-Build Cowboy, create a GitHub Release with DMG, and update the Homebrew tap.
+Build Cowboy, create a GitHub Release with DMG and in-app update, and update the Homebrew tap.
 
 Arguments:
   version          Semver version to release (e.g., 3.1.0)
@@ -154,6 +154,19 @@ if [[ -z "${COWBOY_NOTARIZE_PROFILE:-}" ]]; then
 fi
 log "Signing identity: $APPLE_SIGN_IDENTITY"
 
+# The updater rejects any archive not signed by the key whose public half is in tauri.conf.json
+TAURI_CONF="$REPO_ROOT/src-tauri/tauri.conf.json"
+UPDATER_KEY="${COWBOY_UPDATER_KEY:-$HOME/.tauri/cowboy.key}"
+if [[ ! -f "$UPDATER_KEY" || "$(cat "$UPDATER_KEY.pub" 2>/dev/null)" != "$(jq -r .plugins.updater.pubkey "$TAURI_CONF")" ]]; then
+  err "Updater key missing, or it does not match tauri.conf.json: $UPDATER_KEY (restore it from your backup)"
+  exit 1
+fi
+# A mismatch would make the app offer the same update forever
+if [[ "$(jq -r .version "$TAURI_CONF")" != "$VERSION" ]]; then
+  err "Version in tauri.conf.json is not $VERSION"
+  exit 1
+fi
+
 # --- Step 2: Detect architecture ---
 ARCH=$(uname -m)
 if [[ "$ARCH" == "arm64" ]]; then
@@ -194,6 +207,15 @@ log "Zipping Cowboy.app for notarization submission..."
 ditto -c -k --keepParent "$APP_PATH" "$APP_ZIP_PATH"
 notarize_and_staple "$APP_ZIP_PATH" "$APP_PATH"
 rm -f "$APP_ZIP_PATH"
+
+# --- Step 3c2: Package the stapled .app for in-app updates ---
+if [[ "$DMG_ARCH" == "x64" ]]; then UPDATE_TARGET="darwin-x86_64"; else UPDATE_TARGET="darwin-aarch64"; fi
+UPDATE_NAME="Cowboy_${VERSION}_${DMG_ARCH}.app.tar.gz"
+UPDATE_PATH="$REPO_ROOT/src-tauri/target/release/bundle/macos/$UPDATE_NAME"
+log "Packaging and signing the in-app update..."
+# COPYFILE_DISABLE keeps macOS ._ files out, which would break the code signature
+COPYFILE_DISABLE=1 tar -czf "$UPDATE_PATH" -C "$(dirname "$APP_PATH")" Cowboy.app
+npx tauri signer sign -f "$UPDATER_KEY" -p "" "$UPDATE_PATH" >/dev/null
 
 # --- Step 3d: Create DMG from the now-stapled .app ---
 # Stapling BEFORE DMG creation is the fix for the Homebrew quarantine issue:
@@ -260,10 +282,18 @@ if [[ -z "$RELEASE_NOTES" ]]; then
   RELEASE_NOTES="Cowboy v${VERSION}"
 fi
 
+# The app reads this file from the latest release to find updates
+MANIFEST_PATH="$(dirname "$UPDATE_PATH")/latest.json"
+jq -n --arg version "$VERSION" --arg notes "$RELEASE_NOTES" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg target "$UPDATE_TARGET" --arg sig "$(cat "$UPDATE_PATH.sig")" \
+  --arg url "https://github.com/iamsachin/cowboy/releases/download/v${VERSION}/${UPDATE_NAME}" \
+  '{version: $version, notes: $notes, pub_date: $date, platforms: {($target): {signature: $sig, url: $url}}}' \
+  > "$MANIFEST_PATH"
+
 if ! echo "$RELEASE_NOTES" | gh release create "v${VERSION}" \
   --title "Cowboy v${VERSION}" \
   --notes-file - \
-  "$DMG_PATH"; then
+  "$DMG_PATH" "$UPDATE_PATH" "$MANIFEST_PATH"; then
   err "Failed to create GitHub Release."
   cleanup_hint "$VERSION"
   exit 1
@@ -302,6 +332,8 @@ cask "cowboy" do
   name "Cowboy"
   desc "Track and analyze AI coding agent activity across all your projects"
   homepage "https://github.com/iamsachin/cowboy"
+
+  auto_updates true
 
   app "Cowboy.app"
 

@@ -166,6 +166,11 @@ if [[ "$(jq -r .version "$TAURI_CONF")" != "$VERSION" ]]; then
   err "Version in tauri.conf.json is not $VERSION"
   exit 1
 fi
+# The app shows the top section as "What's new"
+if [[ "$BUILD_ONLY" != true && "$(grep -m1 '^## ' "$REPO_ROOT/CHANGELOG.md")" != "## v$VERSION" ]]; then
+  err "The top section of CHANGELOG.md is not v$VERSION"
+  exit 1
+fi
 
 # --- Step 2: Detect architecture ---
 ARCH=$(uname -m)

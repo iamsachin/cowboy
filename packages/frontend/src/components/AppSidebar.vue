@@ -48,6 +48,8 @@
     <!-- Spacer -->
     <div class="flex-1"></div>
 
+    <WhatsNewNote :collapsed="collapsed" />
+
     <!-- Live Token Rate -->
     <div class="border-t border-base-300">
       <LiveTokenPill :collapsed="collapsed" />
@@ -69,6 +71,7 @@ import ConnectionStatus from './ConnectionStatus.vue';
 import LiveTokenPill from './LiveTokenPill.vue';
 import ThemeToggle from './ThemeToggle.vue';
 import ActiveConversations from './ActiveConversations.vue';
+import WhatsNewNote from './WhatsNewNote.vue';
 import {
   LayoutDashboard,
   MessageSquare,

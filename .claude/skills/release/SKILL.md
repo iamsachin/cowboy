@@ -13,6 +13,10 @@ Build Cowboy locally, create GitHub Release with DMG, and update Homebrew tap.
 2. Update `version` in `src-tauri/Cargo.toml` (`[package]` section, `version = "X.Y.Z"`) to the chosen version.
 3. Update `version` in `src-tauri/tauri.conf.json` (top-level `"version"` field) to the same version. Both files MUST match.
 4. Update `CHANGELOG.md` -- add a new section for the version if it doesn't exist, or confirm the existing entry is up to date. Create the file if it doesn't exist.
+   - Rename `## Unreleased` to `## v<version>`. The app shows the top section in Settings > What's new, with the lists under `### New` and `### Fixed`.
+   - Propose to the user up to four new features to show with a picture, written as `- **Name**: Title. Text.` under `### New`. Skip this if the release has fixes only; the app then keeps showing the last pictures.
+   - Each needs `packages/frontend/src/whats-new/<name-in-lower-case-with-dashes>-dark.webp` and `-light.webp`, 1425 × 801, taken from `design/inventory.html` (invented data only). Delete the pictures of the release before. A test fails if one is missing.
+   - Show the pictures to the user before publishing.
 5. Commit version bump files (`src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, and any other changed files) to main.
 6. Create git tag `v<version>` and push both main and the tag to remote.
 7. Run the local release script:

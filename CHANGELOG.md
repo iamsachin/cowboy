@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+Cowboy reads the logs still on your Mac again once after this update.
+
+### New
+
+- **Conversation timeline**: A timeline of the whole conversation. Your questions stand out, failed steps are marked, and one click takes you there.
+- **Costs by project**: Costs by project, and when you work. Analytics shows which projects cost the most each week, and your busiest hours.
+- **Limits in the menu bar**: Your limits in the menu bar. See how much of the 5-hour and weekly limits is used, and whether it lasts until the reset. Without a status line script that saves the limits, Cowboy shows its own estimate.
+- **Several accounts**: Every Claude account in one place. Switch between them under the logo, or see them combined with the cost of each. The tabs appear once your logs hold a second account.
+- A page for every project, with its cost, conversations and memory files
+- Hide the projects you don't need
+- Star conversations to find them again
+- Get an alert when you near your monthly budget
+- Search across whole conversations
+- Export lists as CSV
+- Continue a conversation with one command
+
+### Fixed
+
+- Tokens and costs count on the day they were used. Expect the totals of single days to change
+- Sub-agent costs are no longer counted twice in lists
+- Compactions show the right time and sizes
+
 ## v3.9.0
 
 - Add an update window with the release notes, download progress and the Homebrew command

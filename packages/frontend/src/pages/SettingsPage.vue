@@ -20,6 +20,7 @@
         <template v-if="section === 'General'">
           <SettingRow title="Appearance"><ThemeToggle labels /></SettingRow>
           <SettingRow title="Version" :description="`Cowboy ${currentVersion ?? '…'}`">
+            <button class="btn btn-sm btn-ghost" @click="chosen = WHATS_NEW">What's new</button>
             <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates()">
               <span v-if="checking" class="loading loading-spinner loading-xs"></span>
               <RefreshCw v-else class="w-4 h-4" aria-hidden="true" />
@@ -145,6 +146,8 @@
           </SettingRow>
         </template>
 
+        <WhatsNew v-else-if="section === WHATS_NEW" />
+
         <div v-else class="py-3 space-y-3">
           <p class="text-xs text-base-content/70">Left out of lists. Totals still count them.</p>
           <HiddenProjects :hidden="hidden" @show="setHidden($event, false)" />
@@ -157,6 +160,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { isTauri } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { RefreshCw, RotateCcw, Trash2 } from '@lucide/vue';
@@ -166,11 +170,13 @@ import HiddenProjects from '../components/HiddenProjects.vue';
 import LoadError from '../components/LoadError.vue';
 import SettingRow from '../components/SettingRow.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
+import WhatsNew from '../components/WhatsNew.vue';
 import { useAccounts } from '../composables/useAccounts';
 import { useHiddenProjects } from '../composables/useHiddenProjects';
 import { useSettings, type PathValidationResult, type SettingsResponse } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
 import { useUpdateCheck } from '../composables/useUpdateCheck';
+import { WHATS_NEW } from '../composables/useWhatsNew';
 import { AGENT_LABELS } from '../utils/agent-constants';
 import { formatDay, localDay } from '../utils/dates';
 
@@ -183,8 +189,11 @@ const { currentVersion, checking, checkForUpdates } = useUpdateCheck();
 const { accounts } = useAccounts();
 const toast = useToast();
 
+const route = useRoute();
 const chosen = ref('General');
-const sections = computed(() => ['General', 'Claude Code logs', ...(accounts.value.length > 1 ? ['Accounts'] : []), 'Your data', ...(hidden.value.length > 0 ? ['Hidden projects'] : [])]);
+// The note in the sidebar links to a section
+watch(() => route.query.section, (s) => { if (typeof s === 'string') chosen.value = s; }, { immediate: true });
+const sections = computed(() => ['General', 'Claude Code logs', ...(accounts.value.length > 1 ? ['Accounts'] : []), 'Your data', ...(hidden.value.length > 0 ? ['Hidden projects'] : []), WHATS_NEW]);
 // Showing the last hidden project again takes its section away
 const section = computed(() => (sections.value.includes(chosen.value) ? chosen.value : 'General'));
 

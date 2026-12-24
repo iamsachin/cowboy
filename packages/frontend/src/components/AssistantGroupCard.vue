@@ -2,10 +2,11 @@
   <div class="bg-base-200 border border-base-300 rounded-lg">
     <!-- Clickable summary header -->
     <div
-      class="cursor-pointer select-none py-1.5 px-4"
+      class="cursor-pointer select-none py-1.5 px-4 rounded-t-lg"
+      :class="{ 'sticky top-[var(--bar-h,0px)] z-10 bg-base-200 border-b border-base-300': expanded }"
       @click="$emit('toggle')"
     >
-      <div class="flex items-center gap-2 text-xs">
+      <div class="flex flex-wrap items-center gap-x-2 text-xs whitespace-nowrap">
         <!-- The button's click bubbles to the header, which does the toggling -->
         <button class="flex items-center gap-2 min-h-6 cursor-pointer" :aria-expanded="expanded">
           <ChevronRight
@@ -29,7 +30,8 @@
         <span
           v-if="duration"
           class="text-base-content/70"
-        >{{ duration }}</span>
+          :title="withWaiting ? 'From the first to the last step, including at least one break of over 15 minutes' : undefined"
+        >{{ duration }}<template v-if="withWaiting">, with waiting</template></span>
         <TokenBreakdownPopover
           v-if="groupTokens"
           :input-tokens="groupTokens.inputTokens"
@@ -47,6 +49,8 @@
           {{ formatCost(groupTokens.cost) }}
         </span>
         <span class="text-base-content/70 ml-auto">{{ formatTime(group.firstTimestamp) }}</span>
+        <!-- The header's click closes it; the button above already says so to assistive technology -->
+        <span v-if="expanded" class="text-info" aria-hidden="true">Close</span>
       </div>
 
       <!-- File names row -->
@@ -56,16 +60,15 @@
     </div>
 
     <!-- Expanded: show process (thinking + tools) for each turn -->
-    <div v-if="expanded" class="max-h-[80vh] overflow-y-auto px-4 pb-2 pt-1 space-y-3">
+    <div v-if="expanded" class="px-4 pb-2 pt-1 space-y-3">
       <div
         v-for="turn in group.turns"
         :key="turn.message.id"
         :data-message-id="turn.message.id"
-        class="pl-3"
-        style="scroll-margin-top: 3rem"
+        class="pl-3 below-header"
       >
         <!-- Thinking section (animated toggle) -->
-        <div v-if="turn.message.thinking" class="bg-purple-500/5 border-l-2 border-purple-400 rounded-r mb-2 pl-3 py-1">
+        <div v-if="turn.message.thinking" class="bg-purple-500/10 rounded-lg mb-2 px-3 py-1">
           <BaseExpandableItem
             :expanded="openItems.get(turn.message.id) ?? false"
             :icon="Brain"
@@ -73,6 +76,9 @@
             label="Thinking"
             @toggle="openItems.set(turn.message.id, !openItems.get(turn.message.id))"
           >
+            <template #header-extra>
+              <span v-if="!openItems.get(turn.message.id)" class="min-w-0 flex-1 truncate text-xs text-base-content/70">{{ plainStart(turn.message.thinking) }}</span>
+            </template>
             <div class="text-xs pl-2 pb-2 pr-3 text-base-content/70 thinking-content" v-html="renderMarkdown(turn.message.thinking!)"></div>
           </BaseExpandableItem>
         </div>
@@ -85,7 +91,7 @@
               class="relative group/copy"
             >
               <button
-                class="btn btn-xs btn-ghost absolute top-1 right-1 opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 transition-opacity z-10"
+                class="btn btn-xs btn-ghost absolute top-1 right-1 opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 transition-opacity"
                 @click.stop="copyContent(block.content, `${turn.message.id}-${idx}`)"
               >
                 <Check v-if="copiedBlockKey === `${turn.message.id}-${idx}`" class="w-3 h-3 text-success" />
@@ -93,7 +99,7 @@
                 <span class="ml-1">{{ copiedBlockKey === `${turn.message.id}-${idx}` ? 'Copied!' : 'Copy' }}</span>
               </button>
               <div
-                class="thinking-content text-sm text-base-content/70"
+                class="thinking-content answer text-sm"
                 v-html="renderMarkdown(block.content)"
               ></div>
             </div>
@@ -127,23 +133,21 @@
             <div
               v-else
               :data-tool-call-id="slot.toolCall.id"
-              style="scroll-margin-top: 3rem"
+              class="below-header"
             >
               <ToolCallRowComponent
                 :toolCall="slot.toolCall"
                 :autoExpand="slot.toolCall.id === autoExpandToolCallId"
-                :tokenInfo="slotIdx === (renderSlotsByTurn.get(turn.message.id) ?? []).length - 1 ? formatTurnTokenInfo(turn) : undefined"
+                :tokenInfo="isLastSlot(turn, slotIdx) ? formatTurnTokenInfo(turn) : undefined"
+                :expensive="isLastSlot(turn, slotIdx) ? expensiveNote(turn) : undefined"
                 :isActive="isActive"
               />
             </div>
           </template>
         </div>
 
-        <!-- Per-turn token info (only for turns without tool calls) -->
-        <div v-if="getTurnTokens(turn) && turn.toolCalls.length === 0" class="text-xs text-base-content/70 mt-1">
-          {{ formatTokenCount(getTurnTokens(turn)!.inputTokens + getTurnTokens(turn)!.cacheReadTokens) }} in / {{ formatTokenCount(getTurnTokens(turn)!.outputTokens) }} out
-          <span v-if="getTurnTokens(turn)!.cost != null"> &middot; {{ formatCost(getTurnTokens(turn)!.cost!) }}</span>
-        </div>
+        <!-- A step without tool calls has no row to say this in; the totals are in the header -->
+        <p v-if="turn.toolCalls.length === 0 && expensiveNote(turn)" class="text-xs text-warning mt-1">{{ expensiveNote(turn) }}</p>
       </div>
 
       <!-- Skill definition system messages (attached to this group) -->
@@ -155,7 +159,7 @@
 
     <!-- Last text output: visible only when collapsed (when expanded, content is shown inline) -->
     <div v-if="!expanded && lastOutputHtml" class="px-4 pb-3 pl-10">
-      <div class="thinking-content text-sm text-base-content/70" v-html="lastOutputHtml"></div>
+      <div class="thinking-content answer text-sm" v-html="lastOutputHtml"></div>
     </div>
   </div>
 </template>
@@ -169,7 +173,7 @@ import { classifySystemMessage } from '../composables/useGroupedTurns';
 import SystemMessageIndicator from './SystemMessageIndicator.vue';
 import { parseContent, formatTime } from '../utils/content-parser';
 import { stripXmlTags } from '../utils/content-sanitizer';
-import { getLastTextContent, extractFilenames, formatMs, isFailedCall } from '../utils/turn-helpers';
+import { costReason, extractFilenames, formatMs, getLastTextContent, hasLongWait, isFailedCall, plainStart } from '../utils/turn-helpers';
 import { useOpenItems } from '../composables/useOpenItem';
 import { formatTokenCount, formatCost } from '../utils/format-tokens';
 import { getModelBadge } from '../utils/model-labels';
@@ -185,6 +189,8 @@ const props = defineProps<{
   expanded: boolean;
   tokenUsageByMessage?: Record<string, MessageTokenUsage>;
   isActive: boolean;
+  /** Steps that cost at least this much are pointed out. */
+  expensiveFrom?: number;
 }>();
 
 defineEmits<{
@@ -268,6 +274,19 @@ const duration = computed(() => {
   if (ms <= 0) return null;
   return formatMs(ms);
 });
+
+const withWaiting = computed(() => hasLongWait(props.group));
+
+function isLastSlot(turn: AssistantTurn, index: number): boolean {
+  return index === (renderSlotsByTurn.value.get(turn.message.id) ?? []).length - 1;
+}
+
+/** Cost and reason of a step that cost far more than usual. */
+function expensiveNote(turn: AssistantTurn): string | undefined {
+  const tokens = getTurnTokens(turn);
+  if (tokens?.cost == null || tokens.cost < (props.expensiveFrom ?? Infinity)) return undefined;
+  return [formatCost(tokens.cost), costReason(tokens)].filter(Boolean).join(' · ');
+}
 
 function getTurnTokens(turn: AssistantTurn): MessageTokenUsage | null {
   return props.tokenUsageByMessage?.[turn.message.id] ?? null;
@@ -367,6 +386,11 @@ const openItems = useOpenItems();
 
 <style>
 @import '../styles/markdown-content.css';
+
+/* Lands below the bar and the open turn's header, which both stay at the top */
+.below-header {
+  scroll-margin-top: calc(var(--bar-h, 0px) + 3.5rem);
+}
 
 /* Animated thinking block expand/collapse */
 .thinking-body {

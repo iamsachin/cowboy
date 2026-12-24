@@ -1,5 +1,6 @@
 import { stripXmlTags } from './content-sanitizer';
 import { computeLineDiff } from './lcs-diff';
+import { formatTokenCount } from './format-tokens';
 import { turnKey, type AssistantTurn, type AssistantGroup, type GroupedTurn, type Turn } from '../composables/useGroupedTurns';
 import type { MessageRow, MessageTokenUsage, ToolCallRow } from '../types';
 
@@ -69,38 +70,36 @@ export function calculateDuration(turn: AssistantTurn, nextTurn?: Turn): string 
 /**
  * Format milliseconds to a human-readable duration string.
  *
- * <1000 -> "Xms", 1000-59999 -> "Xs", 60000+ -> "Xm Ys"
+ * <1000 -> "Xms", 1000-59999 -> "Xs", 60000+ -> "Xm Ys", an hour or more -> "Xh Ym"
  */
 export function formatMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60000) return `${Math.floor(ms / 1000)}s`;
+  if (ms >= 3_600_000) return `${Math.floor(ms / 3_600_000)}h ${Math.floor((ms % 3_600_000) / 60000)}m`;
   const minutes = Math.floor(ms / 60000);
   const seconds = Math.floor((ms % 60000) / 1000);
   return `${minutes}m ${seconds}s`;
 }
 
-/**
- * Truncate output text beyond a maximum number of lines.
- *
- * Non-string values are JSON.stringified with 2-space indentation.
- * Null/undefined returns empty string with truncated=false.
- */
-export function truncateOutput(
-  value: unknown,
-  maxLines: number = 20,
-): { text: string; truncated: boolean } {
-  if (value === null || value === undefined) {
-    return { text: '', truncated: false };
-  }
+const PREVIEW_CHARS = 4000;
 
-  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-  const lines = text.split('\n');
+/** The first lines of a long text, or its last ones: the end of a failed command says what went wrong. */
+export function previewText(text: string, fromEnd = false, maxLines = 20): { text: string; lines: number; cut: boolean } {
+  const all = text.split('\n');
+  let shown = (fromEnd ? all.slice(-maxLines) : all.slice(0, maxLines)).join('\n');
+  if (shown.length > PREVIEW_CHARS) shown = fromEnd ? shown.slice(-PREVIEW_CHARS) : shown.slice(0, PREVIEW_CHARS);
+  return { text: shown, lines: all.length, cut: shown.length < text.length };
+}
 
-  if (lines.length <= maxLines) {
-    return { text, truncated: false };
-  }
+export function showAllLabel(all: boolean, lines: number): string {
+  if (all) return 'Show less';
+  return lines > 20 ? `Show all ${lines.toLocaleString('en-US')} lines` : 'Show all';
+}
 
-  return { text: lines.slice(0, maxLines).join('\n'), truncated: true };
+/** A tool result as text; empty when there is none. */
+export function outputText(output: unknown): string {
+  if (output == null) return '';
+  return typeof output === 'string' ? output : JSON.stringify(output, null, 2);
 }
 
 /**
@@ -209,19 +208,28 @@ export function parseAskAnswers(output: unknown, questions: string[]): Record<st
   return answers;
 }
 
-/** First line of the turn's answer as plain text, or what it did when it said nothing. */
-export function answerStart(group: AssistantGroup): string {
-  const lines = (getLastTextContent(group) ?? '').split('\n');
-  const line = lines
+/** First line with any words in it, without Markdown marks. */
+export function plainStart(text: string | null): string {
+  return (text ?? '')
+    .split('\n')
     .map((l) => l.replace(/^[\s#>*\-]+/, '').replace(/[*_`]+/g, '').trim())
-    .find((l) => l !== '');
-  return line ?? getToolSummary(group);
+    .find((l) => l !== '') ?? '';
 }
 
-/** What a tool call works on: a file, command, pattern or address. Empty when its input names none. */
+/** First line of the turn's answer as plain text, or what it did when it said nothing. */
+export function answerStart(group: AssistantGroup): string {
+  return plainStart(getLastTextContent(group)) || getToolSummary(group);
+}
+
+/** What a tool call works on: a file, command, pattern or address. A command is described in words when it can be. Empty when its input names none. */
 export function toolTarget(tc: ToolCallRow): string {
   const input = tc.input as Record<string, unknown> | null;
   if (!input || typeof input !== 'object') return '';
+  if (tc.name === 'Bash') {
+    // The agent's own description says more than the start of the command, which is often a long "cd"
+    if (typeof input.description === 'string' && input.description.trim()) return input.description.trim();
+    if (typeof input.command === 'string') return input.command.trim().replace(/^cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;|\n)\s*/, '').split('\n')[0];
+  }
   for (const key of ['file_path', 'notebook_path', 'command', 'pattern', 'path', 'url', 'query', 'description']) {
     const value = input[key];
     if (typeof value === 'string' && value.trim()) return value.trim().split('\n')[0];
@@ -331,4 +339,35 @@ export function workingTime(messages: MessageRow[], toolCalls: ToolCallRow[]): n
     if (!events[i].byUser && gap <= LONGEST_STEP_MS) total += gap;
   }
   return total;
+}
+
+/** True when the turn includes a long break, usually waiting for the user to allow or answer something. */
+export function hasLongWait(group: AssistantGroup): boolean {
+  const times = group.turns.flatMap((t) => [t.message.createdAt, ...t.toolCalls.map((tc) => tc.createdAt)]).map(Date.parse).sort((a, b) => a - b);
+  return times.some((t, i) => i > 0 && t - times[i - 1] > LONGEST_STEP_MS);
+}
+
+/** Steps that cost at least this much stand out: $1, and ten times the usual step of the conversation. */
+export function expensiveStep(usage: Record<string, MessageTokenUsage>): number {
+  const costs = Object.values(usage).map((u) => u.cost ?? 0).filter((c) => c > 0).sort((a, b) => a - b);
+  return Math.max(1, 10 * (costs[Math.floor(costs.length / 2)] ?? 0));
+}
+
+/** Why a step was expensive, when the numbers say so. */
+export function costReason(usage: MessageTokenUsage): string | null {
+  if (usage.cacheCreationTokens >= 100_000) return `saved ${formatTokenCount(usage.cacheCreationTokens)} tokens of context again`;
+  if (usage.outputTokens >= 20_000) return 'very long answer';
+  return null;
+}
+
+const TEMPORARY = /^(\/private)?\/(tmp|var\/folders)\/|\/scratchpad\//;
+export const isTemporaryFile = (path: string): boolean => TEMPORARY.test(path);
+
+/** Folder of a file, from the project's own folder on when the path contains it. */
+export function shortFolder(path: string, project: string | null): string {
+  const folder = path.slice(0, path.lastIndexOf('/'));
+  const inProject = project ? folder.indexOf(`/${project}/`) : -1;
+  if (inProject >= 0) return folder.slice(inProject + project!.length + 2);
+  if (project && folder.endsWith(`/${project}`)) return '';
+  return folder.replace(/^\/(Users|home)\/[^/]+/, '~');
 }

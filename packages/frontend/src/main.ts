@@ -18,7 +18,6 @@ import yaml from 'highlight.js/lib/languages/yaml';
 import go from 'highlight.js/lib/languages/go';
 import rust from 'highlight.js/lib/languages/rust';
 import sql from 'highlight.js/lib/languages/sql';
-import hljsVuePlugin from '@highlightjs/vue-plugin';
 
 hljs.registerLanguage('javascript', javascript);
 hljs.registerLanguage('typescript', typescript);
@@ -35,6 +34,5 @@ hljs.registerLanguage('sql', sql);
 
 const app = createApp(App);
 app.use(router);
-app.use(hljsVuePlugin);
 // Mounted once the route is known: App.vue checks on mount whether it runs in the menu bar panel.
 router.isReady().finally(() => app.mount('#app'));

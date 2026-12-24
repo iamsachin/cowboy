@@ -45,7 +45,7 @@
         v-for="tc in toolCalls"
         :key="tc.id"
         :data-tool-call-id="tc.id"
-        style="scroll-margin-top: 3rem"
+        class="below-header"
       >
         <SubagentSummaryCard
           :toolCall="tc"

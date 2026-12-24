@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { getModelBadge } from '../../src/utils/model-labels';
 
 describe('getModelBadge', () => {
+  it('knows Fable', () => {
+    expect(getModelBadge('claude-fable-5-2').cssClass).toBe('badge-model-fable');
+  });
+
   it('returns Sonnet label for claude-3-5-sonnet model string', () => {
     const result = getModelBadge('claude-3-5-sonnet-20241022');
     expect(result.label).toBe('Sonnet');

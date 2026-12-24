@@ -16,9 +16,12 @@
     <div class="bg-primary/20 text-base-content border border-primary/40 rounded-lg px-3 py-2 text-sm whitespace-normal break-words max-w-full">
       <template v-if="commandParts">
         <p class="whitespace-pre-wrap">
-          <span class="text-info font-mono font-semibold">{{ commandParts.command }}</span>
-          <span v-if="commandParts.args"> {{ commandParts.args }}</span>
+          <span class="font-mono font-semibold bg-info/20 rounded px-1.5 py-0.5 mr-1">{{ commandParts.command }}</span>
+          <span v-if="shownArgs"> {{ shownArgs }}</span>
         </p>
+        <button v-if="commandParts.args.length > TRUNCATE_LIMIT" class="min-h-6 text-xs underline mt-1" @click.stop="showFull = !showFull">
+          {{ showFull ? 'Show less' : 'Show more' }}
+        </button>
       </template>
       <template v-else-if="message.content != null">
         <template v-for="(block, idx) in parsedContent" :key="idx">
@@ -46,13 +49,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { ImageIcon } from 'lucide-vue-next';
 import DOMPurify from 'dompurify';
 import type { MessageRow } from '../types';
 import CodeBlock from './CodeBlock.vue';
 import { parseContent, formatTime } from '../utils/content-parser';
 import { extractCommandParts, highlightSlashCommands } from '../utils/content-sanitizer';
+import { useOpenItem } from '../composables/useOpenItem';
 import { truncateAtWordBoundary } from '../utils/turn-helpers';
 
 const IMAGE_RE = /\[Image: source: [^\]]+\]/g;
@@ -70,7 +74,7 @@ const props = defineProps<{
 }>();
 
 const TRUNCATE_LIMIT = 500;
-const showFull = ref(false);
+const showFull = useOpenItem(() => props.message.id);
 
 const isLong = computed(() => {
   return (props.message.content?.length ?? 0) > TRUNCATE_LIMIT;
@@ -85,6 +89,11 @@ const displayContent = computed(() => {
 const commandParts = computed(() => {
   if (!props.message.content) return null;
   return extractCommandParts(props.message.content);
+});
+
+const shownArgs = computed(() => {
+  const args = commandParts.value?.args ?? '';
+  return showFull.value ? args : truncateAtWordBoundary(args, TRUNCATE_LIMIT);
 });
 
 const imageCount = computed(() => {

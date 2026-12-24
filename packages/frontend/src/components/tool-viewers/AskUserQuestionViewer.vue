@@ -12,8 +12,8 @@
         <li
           v-for="o in q.options ?? []"
           :key="o.label"
-          class="rounded px-2 py-1 border-l-2"
-          :class="isChosen(q.question, o.label) ? 'border-success bg-success/10' : 'border-transparent text-base-content/70'"
+          class="rounded-lg px-2 py-1"
+          :class="isChosen(q.question, o.label) ? 'bg-success/10' : 'text-base-content/70'"
         >
           <div class="flex items-center gap-1.5">
             <CircleCheck v-if="isChosen(q.question, o.label)" class="w-3.5 h-3.5 text-success shrink-0" />

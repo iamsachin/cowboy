@@ -1,6 +1,7 @@
 <template>
   <button
-    class="btn btn-sm"
+    class="btn shrink-0"
+    :class="small ? 'btn-xs' : 'btn-sm'"
     :disabled="!command"
     :title="state === 'gone' ? 'Claude Code has deleted this conversation\'s log, so it can\'t be continued' : 'Copy the command that continues this conversation in Claude Code'"
     @click="copy"
@@ -16,7 +17,7 @@ import { Play } from 'lucide-vue-next';
 import { useToast } from '../composables/useToast';
 import { API_BASE } from '../utils/api-base';
 
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id: string; small?: boolean }>();
 const toast = useToast();
 
 // Loaded up front: Safari's engine only allows copying directly inside the click

@@ -29,11 +29,7 @@ fn strip_xml_tags(text: &str) -> String {
 }
 
 fn truncate(text: &str, max_len: usize) -> String {
-    if text.len() > max_len {
-        text[..max_len].to_string()
-    } else {
-        text.to_string()
-    }
+    text.chars().take(max_len).collect()
 }
 
 fn strip_system_xml_tags(text: &str) -> String {

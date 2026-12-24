@@ -1,7 +1,7 @@
 <template>
   <div>
     <button
-      class="flex items-center gap-2 min-h-6 text-sm text-left cursor-pointer select-none"
+      class="w-full flex items-center gap-2 min-h-6 text-sm text-left cursor-pointer select-none"
       :aria-expanded="expanded"
       @click="$emit('toggle')"
     >

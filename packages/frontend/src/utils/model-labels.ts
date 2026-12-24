@@ -5,6 +5,7 @@ export interface ModelBadgeInfo {
 
 // Ordered matchers: first match wins. More specific patterns must come first.
 const MODEL_MATCHERS: Array<{ pattern: string; info: ModelBadgeInfo }> = [
+  { pattern: 'fable',    info: { label: 'Fable',    cssClass: 'badge-model-fable' } },
   { pattern: 'opus',     info: { label: 'Opus',     cssClass: 'badge-model-opus' } },
   { pattern: 'sonnet',   info: { label: 'Sonnet',   cssClass: 'badge-model-sonnet' } },
   { pattern: 'haiku',    info: { label: 'Haiku',    cssClass: 'badge-model-haiku' } },

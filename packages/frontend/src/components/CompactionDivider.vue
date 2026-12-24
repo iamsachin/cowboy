@@ -22,7 +22,7 @@
       <span class="flex-1 border-t border-base-content/20" aria-hidden="true"></span>
     </component>
 
-    <div v-if="expanded && turn.summary" class="mt-2 bg-base-200 rounded-lg p-4 max-h-[300px] overflow-y-auto">
+    <div v-if="expanded && turn.summary" class="mt-2 bg-base-200 rounded-lg p-4">
       <div class="thinking-content text-sm text-base-content/70" v-html="renderedSummary"></div>
     </div>
   </div>

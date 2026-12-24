@@ -92,3 +92,8 @@
 .thinking-content tr:nth-child(even) {
   background: oklch(0.3 0 0 / 0.2);
 }
+
+/* Answers are the main text: bright, bold included */
+.thinking-content.answer strong {
+  color: inherit;
+}

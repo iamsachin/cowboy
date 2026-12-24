@@ -1,5 +1,5 @@
 <template>
-  <div class="transition-[padding] duration-200" :style="{ paddingRight: (isOpen && data) ? (timelineWidth + 16) + 'px' : '0' }">
+  <div class="transition-[padding] duration-200" :style="{ paddingRight: (timelineShown && !narrow) ? (timelineWidth + 16) + 'px' : '0' }">
     <div ref="pageRef" class="flex-1 min-w-0 p-4 max-w-5xl mx-auto">
       <!-- Loading state -->
       <div v-if="loading" class="flex justify-center items-center min-h-[60vh]">
@@ -46,18 +46,19 @@
           <div class="flex flex-wrap items-center gap-1 mb-3">
             <ResumeButton v-if="data.conversation.agent === 'claude-code' && !data.conversation.parentConversationId" :id="id" />
             <div class="dropdown">
-              <button class="btn btn-sm btn-ghost" aria-haspopup="menu">
+              <!-- WebKit gives a clicked button the focus, which opens the menu, only with a tabindex -->
+              <button tabindex="0" class="btn btn-sm btn-ghost" aria-haspopup="menu">
                 <Download class="w-4 h-4" aria-hidden="true" />
                 Export
               </button>
-              <ul class="dropdown-content menu bg-base-300 rounded-box z-20 w-40 p-2 shadow">
+              <ul class="dropdown-content menu bg-base-300 rounded-box z-30 w-40 p-2 shadow">
                 <li><button @click="exportAs('md')">Markdown</button></li>
                 <li><button @click="exportAs('json')">JSON</button></li>
                 <li><button @click="exportAs('txt')">Plain text</button></li>
               </ul>
             </div>
-            <button class="btn btn-sm btn-ghost" :aria-pressed="isOpen" @click="handleToggle">
-              <PanelRight class="w-4 h-4" :class="{ 'text-primary': isOpen }" aria-hidden="true" />
+            <button class="btn btn-sm btn-ghost" :aria-pressed="timelineShown" @click="handleToggle">
+              <PanelRight class="w-4 h-4" :class="{ 'text-primary': timelineShown }" aria-hidden="true" />
               Timeline
             </button>
           </div>
@@ -67,7 +68,7 @@
               <dd :title="fact.title">
                 <ProjectLink v-if="fact.label === 'Project'" :name="data.conversation.project" />
                 <template v-else>{{ fact.value }}</template>
-                <span v-if="fact.note" class="ml-1 text-xs" :class="fact.noteClass">{{ fact.note }}</span>
+                <span v-for="note in fact.notes" :key="note.text" class="ml-1 text-xs" :class="note.class">{{ note.text }}</span>
               </dd>
             </div>
           </dl>
@@ -77,6 +78,7 @@
         <SubagentOverviewStrip
           :subagents="subagentList"
           :aggregate="subagentAggregate"
+          :costs="data.subagentCosts"
           @jump-to="handleSubagentJump"
         />
 
@@ -98,21 +100,34 @@
           :newGroupKeys="newGroupKeys"
           :scrollContainerRef="scrollContainer"
           :isActive="data.conversation.isActive ?? false"
-        />
+          :title="displayTitle"
+        >
+          <template #bar-actions>
+            <ResumeButton v-if="data.conversation.agent === 'claude-code' && !data.conversation.parentConversationId" :id="id" small class="hidden @2xl:inline-flex" />
+            <button class="btn btn-ghost btn-xs btn-square" :aria-pressed="timelineShown" title="Timeline" aria-label="Timeline" @click="handleToggle">
+              <PanelRight class="w-4 h-4" :class="{ 'text-primary': timelineShown }" aria-hidden="true" />
+            </button>
+          </template>
+        </ConversationDetail>
       </template>
     </div>
 
-    <!-- Timeline panel -->
+    <!-- Timeline panel. In a narrow window it covers the page and its own button, so it closes from here -->
+    <div v-if="timelineShown && narrow" class="fixed inset-0 z-20" @click="openHere = false"></div>
     <div
-      v-if="isOpen && data"
+      v-if="timelineShown"
       ref="timelinePanelRef"
       :style="{ left: timelineLeft + 'px', width: timelineWidth + 'px' }"
-      class="fixed top-[62px] h-[calc(100vh-62px-16px)] overflow-y-auto hide-scrollbar border border-base-300 bg-base-100 z-10 rounded-xl shadow-lg transition-[left,opacity] duration-200 ease-out"
+      class="fixed top-[62px] h-[calc(100vh-62px-16px)] overflow-y-auto thin-scrollbar border border-base-300 bg-base-100 z-20 rounded-xl shadow-lg transition-[left,opacity] duration-200 ease-out"
       :class="timelineReady ? 'opacity-100' : 'opacity-0'">
+        <div v-if="narrow" class="sticky top-0 z-20 flex items-center justify-between bg-base-100 px-4 py-1 text-xs text-base-content/70">
+          Timeline
+          <button class="btn btn-ghost btn-xs" @click="openHere = false">Close</button>
+        </div>
         <ConversationTimeline
           :events="timelineEvents"
           :active-key="activeKey"
-          :is-active="data.conversation.isActive ?? false"
+          :is-active="data?.conversation.isActive ?? false"
           @navigate="handleTimelineNavigate"
         />
     </div>
@@ -125,7 +140,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { ArrowUpLeft, AlertTriangle, PanelRight, Download } from 'lucide-vue-next';
 import { useConversationDetail } from '../composables/useConversationDetail';
 import { useTimeline, extractTimelineEvents } from '../composables/useTimeline';
-import { useScrollTracker } from '../composables/useScrollTracker';
 import ConversationDetail from '../components/ConversationDetail.vue';
 import ConversationTimeline from '../components/ConversationTimeline.vue';
 import SubagentOverviewStrip from '../components/SubagentOverviewStrip.vue';
@@ -195,7 +209,16 @@ watch(
 );
 
 // Timeline state
-const { isOpen, toggle, activeKey, setActiveKey } = useTimeline();
+const { isOpen, toggle } = useTimeline();
+
+// Beside the text there is no room for it in a narrow window, and next to no use for it in a tiny
+// conversation. There it starts closed, whatever was chosen elsewhere.
+const NARROW = 1000;
+const FEW_TURNS = 3;
+const narrow = ref(window.innerWidth < NARROW);
+const openHere = ref(false);
+const closedAtFirst = computed(() => narrow.value || timelineEvents.value.filter((e) => e.type === 'assistant-group').length <= FEW_TURNS);
+const timelineShown = computed(() => !!data.value && (closedAtFirst.value ? openHere.value : isOpen.value));
 
 // Scroll container: the <main> element from DashboardLayout
 const pageRef = ref<HTMLElement | null>(null);
@@ -213,7 +236,14 @@ const timelineWidth = ref(260);
 const timelineReady = ref(false);
 
 function updateTimelineLeft() {
+  narrow.value = window.innerWidth < NARROW;
   if (!pageRef.value) return;
+  if (narrow.value) {
+    // Over the page, at its right edge
+    timelineWidth.value = 280;
+    timelineLeft.value = window.innerWidth - 280 - 24;
+    return;
+  }
   const rect = pageRef.value.getBoundingClientRect();
   const contentRight = rect.right;
   const viewportWidth = window.innerWidth;
@@ -253,7 +283,7 @@ onMounted(() => {
 });
 
 // Recalculate when timeline visibility changes (padding transition)
-watch(isOpen, (open) => {
+watch(timelineShown, (open) => {
   if (open) {
     timelineReady.value = false;
     // Start off-screen to the right
@@ -271,9 +301,6 @@ onUnmounted(() => {
   window.removeEventListener('resize', updateTimelineLeft);
 });
 
-// Scroll tracker for the timeline panel (used for auto-scroll to new events)
-const { isAtBottom: isTimelineAtBottom } = useScrollTracker(timelinePanelRef);
-
 // Timeline events derived from ConversationDetail exposed turns
 const timelineEvents = computed(() => {
   const turns = detailRef.value?.turns;
@@ -283,32 +310,29 @@ const timelineEvents = computed(() => {
 
 // --- Toggle handler ---
 async function handleToggle() {
-  toggle();
+  if (closedAtFirst.value) openHere.value = !openHere.value;
+  else toggle();
   await nextTick();
   updateTimelineLeft();
   // Update again after padding transition completes
   setTimeout(updateTimelineLeft, 220);
-  setupObserver();
 }
 
 // --- Click-to-scroll navigation handler ---
-const navigating = ref(false);
-let navigatingTimeout: ReturnType<typeof setTimeout> | null = null;
+/** The item just clicked stays marked until the jump is over: near the end it can't scroll to the top. */
+const clickedKey = ref<string | null>(null);
+let clickedTimeout: ReturnType<typeof setTimeout> | undefined;
 
 async function handleTimelineNavigate(key: string, _turnIndex: number, parentKey?: string) {
-  // Set navigating flag to prevent observer from interfering
-  navigating.value = true;
-  if (navigatingTimeout) clearTimeout(navigatingTimeout);
-
-  // Manually set activeKey so timeline highlights immediately
-  setActiveKey(key);
+  clearTimeout(clickedTimeout);
+  clickedKey.value = key;
+  if (narrow.value) openHere.value = false; // it covers the page there
 
   // A sub-agent's event carries its turn as parentKey
   await detailRef.value?.goTo(parentKey ?? key, parentKey ? key : undefined);
-
-  // Clear navigating flag after scroll settles
-  navigatingTimeout = setTimeout(() => { navigating.value = false; }, 600);
+  clickedTimeout = setTimeout(() => { clickedKey.value = null; }, 1500);
 }
+onUnmounted(() => clearTimeout(clickedTimeout));
 
 // --- Chip-strip jump handler (IMPR-2) ---
 // Reuses handleTimelineNavigate so pagination, group expansion, and scroll are
@@ -328,71 +352,29 @@ async function handleSubagentJump(toolCallId: string): Promise<void> {
   await handleTimelineNavigate(evt.key, evt.turnIndex, evt.parentKey);
 }
 
-// --- IntersectionObserver for active event tracking ---
-let observer: IntersectionObserver | null = null;
-const visibleTurnKeys = new Set<string>();
-
-function setupObserver() {
-  observer?.disconnect();
-  visibleTurnKeys.clear();
-  const root = scrollContainer.value;
-  if (!root) return;
-
-  observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        const key = (entry.target as HTMLElement).dataset.turnKey;
-        if (!key) continue;
-        if (entry.isIntersecting) visibleTurnKeys.add(key);
-        else visibleTurnKeys.delete(key);
-      }
-      // Skip observer updates during programmatic navigation
-      if (navigating.value) return;
-      // Find topmost visible key in timeline event order
-      const eventKeys = timelineEvents.value.map(e => e.key);
-      for (const k of eventKeys) {
-        if (visibleTurnKeys.has(k)) { setActiveKey(k); return; }
-      }
-      // No timeline event visible -- keep previous activeKey
-    },
-    { root, threshold: 0.1 }
-  );
-
-  for (const el of root.querySelectorAll('[data-turn-key]')) {
-    observer.observe(el);
+// The turn being read, or the closest one before it that the timeline lists
+const activeKey = computed(() => {
+  if (clickedKey.value) return clickedKey.value;
+  const index = detailRef.value?.currentIndex ?? -1;
+  let key: string | null = null;
+  for (const event of timelineEvents.value) {
+    if (event.turnIndex > index) break;
+    if (!event.parentKey) key = event.key;
   }
-}
-
-// Re-observe when turns change (live updates, pagination changes)
-watch(timelineEvents, () => nextTick(setupObserver), { immediate: false });
-// Initial setup after mount
-onMounted(() => nextTick(setupObserver));
-onUnmounted(() => {
-  observer?.disconnect();
-  if (navigatingTimeout) clearTimeout(navigatingTimeout);
+  return key;
 });
 
-// --- Timeline panel auto-scroll to keep highlighted event in view ---
-watch(activeKey, (key) => {
-  if (!key || !timelinePanelRef.value) return;
-  const el = timelinePanelRef.value.querySelector(`[data-timeline-key="${key}"]`);
-  el?.scrollIntoView({ behavior: navigating.value ? 'instant' : 'smooth', block: 'nearest' });
-});
+// Keeps that line in view; "nearest" leaves the panel alone while it already is
+watch([activeKey, timelineReady], ([key]) => nextTick(() => {
+  if (!key) return;
+  timelinePanelRef.value?.querySelector(`[data-timeline-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+}));
 
-// --- Timeline auto-scroll to new events only when user is at bottom ---
-watch(
-  () => timelineEvents.value.length,
-  (newLen, oldLen) => {
-    if (newLen > (oldLen ?? 0) && isTimelineAtBottom.value && timelinePanelRef.value) {
-      nextTick(() => {
-        timelinePanelRef.value?.scrollTo({
-          top: timelinePanelRef.value.scrollHeight,
-          behavior: 'smooth',
-        });
-      });
-    }
-  }
-);
+// Someone reading the end of a running conversation sees the timeline's end too
+watch(() => timelineEvents.value.length, () => {
+  if (!detailRef.value?.atEnd) return;
+  nextTick(() => timelinePanelRef.value?.scrollTo({ top: timelinePanelRef.value.scrollHeight }));
+});
 
 // Dev-mode assertion: warn on duplicate message IDs
 if (import.meta.env.DEV) {
@@ -417,7 +399,7 @@ const facts = computed(() => {
   const from = c.firstMessageAt || c.createdAt;
   const to = c.lastMessageAt || c.updatedAt;
   const working = workingTime(messages, toolCalls);
-  const list: { label: string; value?: string; title?: string; note?: string; noteClass?: string }[] = [
+  const list: { label: string; value?: string; title?: string; notes?: { text: string; class: string }[] }[] = [
     { label: 'Project' },
     { label: 'Agent', value: AGENT_LABELS[c.agent] ?? c.agent },
     { label: 'Model', value: c.model ?? 'Unknown' },
@@ -435,14 +417,17 @@ const facts = computed(() => {
     label: 'Tokens',
     value: formatTokenCount(tokens),
     title: `${tokens.toLocaleString('en-US')} tokens`,
-    note: t.cacheReadTokens > 0 ? `+ ${formatTokenCount(t.cacheReadTokens)} cached` : undefined,
-    noteClass: 'text-base-content/70',
+    notes: t.cacheReadTokens > 0 ? [{ text: `+ ${formatTokenCount(t.cacheReadTokens)} cached`, class: 'text-base-content/70' }] : [],
   });
+  const agentCosts = Object.values(data.value.subagentCosts ?? {});
+  const agents = agentCosts.reduce((sum, cost) => sum + cost, 0);
   list.push({
     label: 'Cost',
-    value: t.cost != null ? formatCost(t.cost) : 'N/A',
-    note: t.savings ? `(caching saved ${formatCost(t.savings)})` : undefined,
-    noteClass: 'text-success',
+    value: t.cost != null || agents > 0 ? formatCost((t.cost ?? 0) + agents) : 'N/A',
+    notes: [
+      ...(agents > 0 ? [{ text: `with ${formatCost(agents)} for ${agentCosts.length} sub-agent${agentCosts.length === 1 ? '' : 's'}`, class: 'text-base-content/70' }] : []),
+      ...(t.savings ? [{ text: `(caching saved ${formatCost(t.savings)})`, class: 'text-success' }] : []),
+    ],
   });
   return list;
 });
@@ -468,12 +453,16 @@ async function exportAs(ext: 'md' | 'json' | 'txt'): Promise<void> {
 </script>
 
 <style scoped>
-.hide-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+.thin-scrollbar {
+  scrollbar-color: auto; /* the theme's own value would switch off the rules below */
 }
-.hide-scrollbar::-webkit-scrollbar {
-  display: none;
+.thin-scrollbar::-webkit-scrollbar {
+  width: 8px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--color-base-content) 35%, transparent) content-box;
 }
 
 .pulse-dot {

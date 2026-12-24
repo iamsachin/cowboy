@@ -24,7 +24,7 @@ const turns = groupTurns(
 describe('searchTurns', () => {
   it('finds messages and tool calls, one match each, whatever the case', () => {
     expect(searchTurns(turns, 'INVOICE')).toEqual([
-      { turnKey: 'u1', alwaysVisible: true },
+      { turnKey: 'u1', itemId: 'u1', alwaysVisible: true },
       { turnKey: 'a1', itemId: 'a1', alwaysVisible: false },
       { turnKey: 'a1', itemId: 't1', alwaysVisible: false },
     ]);

@@ -19,13 +19,14 @@
     <div v-if="isMarkdownFile && mode === 'preview'" class="thinking-content" v-html="renderedMarkdown"></div>
 
     <!-- Code display using existing CodeBlock component -->
-    <CodeBlock v-else :code="codeContent" :language="language" />
+    <CodeBlock v-else :code="codeContent" :language="language" :first-line="fileLines?.first" short />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { getLanguageFromPath } from '../../utils/file-lang-map';
+import { outputText } from '../../utils/turn-helpers';
 import { renderMarkdown } from '../../utils/render-markdown';
 import CodeBlock from '../CodeBlock.vue';
 import JsonFallbackViewer from './JsonFallbackViewer.vue';
@@ -56,6 +57,15 @@ const isMarkdownFile = computed(() => {
   return lower.endsWith('.md') || lower.endsWith('.mdx') || lower.endsWith('.markdown');
 });
 
+/** Read puts a number before every line; the code block shows its own. */
+const fileLines = computed(() => {
+  if (props.toolName !== 'Read' || typeof props.output !== 'string') return null;
+  const lines = props.output.split('\n');
+  const first = lines[0].match(/^ *(\d+)[\t→]/);
+  if (!first) return null;
+  return { first: Number(first[1]), text: lines.map((l) => l.replace(/^ *\d+[\t→]/, '')).join('\n') };
+});
+
 const codeContent = computed<string | null>(() => {
   if (props.toolName === 'Write') {
     // For Write: display input.content (the written file content)
@@ -66,10 +76,7 @@ const codeContent = computed<string | null>(() => {
   }
 
   // For Read: display output (the file contents read)
-  if (props.output == null) return null;
-  return typeof props.output === 'string'
-    ? props.output
-    : JSON.stringify(props.output, null, 2);
+  return fileLines.value?.text ?? outputText(props.output);
 });
 
 const renderedMarkdown = computed(() => {

@@ -23,6 +23,9 @@ export interface SubagentListEntry {
    *   3. 'Subagent' fallback
    */
   description: string;
+  /** Only known once the sub-agent's own log is linked. */
+  durationMs?: number;
+  conversationId?: string;
 }
 
 export interface SubagentListAggregate {
@@ -101,6 +104,8 @@ export function useSubagentList(
       };
       if (ghostState === 'summary' && tc.subagentSummary) {
         entry.summaryStatus = tc.subagentSummary.status;
+        entry.durationMs = tc.subagentSummary.durationMs;
+        entry.conversationId = tc.subagentConversationId ?? undefined;
       }
 
       entries.push(entry);

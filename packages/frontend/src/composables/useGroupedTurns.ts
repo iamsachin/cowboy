@@ -3,6 +3,9 @@ import {
   isSystemInjected,
   isSlashCommand,
   isClearCommand,
+  automaticNote,
+  parseAgentReport,
+  type AgentReport,
   extractCommandText,
 } from '../utils/content-sanitizer';
 
@@ -38,6 +41,9 @@ export type SystemMessageCategory =
   | 'system-caveat'
   | 'task-notification'
   | 'interrupt'
+  | 'image-note'
+  | 'usage-limit'
+  | 'continued'
   | 'other';
 
 /** One or more consecutive system-injected user messages collapsed into a single indicator. */
@@ -69,6 +75,14 @@ export interface AgentPromptTurn {
   description: string | null;
 }
 
+/** What a sub-agent or another session sent into the conversation. */
+export interface AgentReportTurn {
+  type: 'agent-report';
+  message: MessageRow;
+  title: string;
+  text: string;
+}
+
 /** A compaction boundary — context was summarized to free token space. */
 export interface CompactionTurn {
   type: 'compaction';
@@ -87,6 +101,7 @@ export type GroupedTurn =
   | SlashCommandTurn
   | ClearDividerTurn
   | AgentPromptTurn
+  | AgentReportTurn
   | CompactionTurn;
 
 /** Stable id of a turn: the id of its first message, or of the compaction event. */
@@ -114,6 +129,8 @@ export function turnKey(turn: GroupedTurn): string {
  * 5. Otherwise → 'other'
  */
 export function classifySystemMessage(content: string): SystemMessageCategory {
+  const note = automaticNote(content.trim());
+  if (note) return note;
   if (/Base directory for this skill:/m.test(content)) return 'skill-definition';
   if (/<system-reminder/.test(content)) return 'system-reminder';
   if (/<objective>/.test(content) || /<execution_context>/.test(content)) return 'objective';
@@ -153,6 +170,14 @@ export function groupTurns(messages: MessageRow[], toolCalls: ToolCallRow[], com
         agentPrompts.set(input.prompt.trim(), typeof input.description === 'string' ? input.description : null);
       }
     }
+  }
+
+  function reportTitle({ agentId, isReport }: AgentReport): string {
+    if (!isReport) return 'Message from another session';
+    const call = agentId && toolCalls.find((tc) =>
+      (tc.name === 'Agent' || tc.name === 'Task') && typeof tc.output === 'string' && tc.output.includes(agentId));
+    const description = call ? (call.input as Record<string, unknown> | null)?.description : null;
+    return typeof description === 'string' ? `Report: ${description}` : 'Sub-agent report';
   }
 
   // 1. Index tool calls by messageId
@@ -313,6 +338,15 @@ export function groupTurns(messages: MessageRow[], toolCalls: ToolCallRow[], com
         continue;
       }
 
+      const report = parseAgentReport(content);
+      if (report) {
+        flushAssistant();
+        flushAgentPrompts();
+        flushSystem();
+        grouped.push({ type: 'agent-report', message: msg, title: reportTitle(report), text: report.text });
+        continue;
+      }
+
       // Check for system-injected content
       // Do NOT flush assistant group here — system messages between assistant turns
       // should not break the group (CONV-01). They accumulate in pendingSystem and
@@ -365,6 +399,7 @@ export function groupTurns(messages: MessageRow[], toolCalls: ToolCallRow[], com
         case 'slash-command':
         case 'clear-divider':
         case 'agent-prompt':
+        case 'agent-report':
           return turn.message.createdAt;
         case 'system-group':
           return turn.messages[turn.messages.length - 1].createdAt;

@@ -154,7 +154,7 @@ function makeSubagentSummary(status: 'success' | 'error' | 'interrupted'): Subag
 }
 
 describe('extractTimelineEvents', () => {
-  it('returns only user, assistant-group, and compaction events from mixed input', () => {
+  it('lists messages, commands, assistant turns and compactions, but no automatic notes', () => {
     const turns: GroupedTurn[] = [
       makeUserTurn('u1', 'Hello world'),
       makeSystemGroup(),
@@ -166,23 +166,14 @@ describe('extractTimelineEvents', () => {
     ];
 
     const events = extractTimelineEvents(turns);
-    expect(events).toHaveLength(3);
-    expect(events.map(e => e.type)).toEqual(['user', 'assistant-group', 'compaction']);
+    expect(events.map(e => e.type)).toEqual(['user', 'assistant-group', 'user', 'compaction']);
+    expect(events[2].label).toBe('/gsd:execute');
   });
 
-  it('user event label truncates at 30 chars with ellipsis', () => {
-    const longContent = 'This is a very long message that should be truncated';
-    const turns: GroupedTurn[] = [makeUserTurn('u1', longContent)];
-    const events = extractTimelineEvents(turns);
-    expect(events[0].label).toBe('This is a very long message th...');
-    expect(events[0].label.length).toBe(33); // 30 chars + '...'
-  });
-
-  it('user event label is not truncated when <= 30 chars', () => {
-    const shortContent = 'Hello';
-    const turns: GroupedTurn[] = [makeUserTurn('u1', shortContent)];
-    const events = extractTimelineEvents(turns);
+  it('keeps enough of a user message for two lines', () => {
+    const events = extractTimelineEvents([makeUserTurn('u1', 'Hello'), makeUserTurn('u2', 'word '.repeat(60))]);
     expect(events[0].label).toBe('Hello');
+    expect(events[1].label).toHaveLength(123); // 120 characters and '...'
   });
 
   it('labels an assistant turn with the start of its answer', () => {

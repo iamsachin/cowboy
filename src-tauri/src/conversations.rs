@@ -1033,7 +1033,8 @@ async fn conversation_detail(
                     let subagent_link_attempted: i64 = row.get(10)?;
 
                     let input = input_str.and_then(|s| serde_json::from_str(&s).ok());
-                    let output = output_str.and_then(|s| serde_json::from_str(&s).ok());
+                    // Most results are plain text, not JSON
+                    let output = output_str.map(|s| serde_json::from_str(&s).unwrap_or(serde_json::Value::String(s)));
                     let subagent_summary = subagent_summary_str.and_then(|s| serde_json::from_str(&s).ok());
 
                     Ok(ToolCallRow {
@@ -1411,5 +1412,36 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows[0]["cost"].as_f64().unwrap() > 0.0);
         assert_eq!(rows[0]["cost"], rows[1]["cost"]);
+    }
+
+    #[tokio::test]
+    async fn plain_text_results_are_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let state: AppState = std::sync::Arc::new(crate::server::AppStateInner {
+            db: crate::db::init_database(dir.path().join("test.db")).await.unwrap(),
+            tx: tokio::sync::broadcast::channel(16).0,
+            watcher: tokio::sync::Mutex::new(None),
+            ingestion_status: crate::ingestion::new_shared_status(),
+        });
+        state
+            .db
+            .call(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO conversations (id, agent, created_at, updated_at) VALUES ('c', 'claude-code', '2026-01-05T12:00:00Z', '2026-01-05T12:00:00Z');
+                     INSERT INTO messages (id, conversation_id, role, created_at) VALUES ('m', 'c', 'assistant', '2026-01-05T12:00:00Z');
+                     INSERT INTO tool_calls (id, message_id, conversation_id, name, output, created_at) VALUES
+                       ('1', 'm', 'c', 'Bash', '12 tests passed', '2026-01-05T12:00:01Z'),
+                       ('2', 'm', 'c', 'Bash', '{\"ok\":true}', '2026-01-05T12:00:02Z'),
+                       ('3', 'm', 'c', 'Bash', NULL, '2026-01-05T12:00:03Z');",
+                )?;
+                Ok::<_, tokio_rusqlite::rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+
+        let Json(detail) = conversation_detail(State(state), Path("c".to_string())).await.ok().unwrap();
+        let detail = serde_json::to_value(detail).unwrap();
+        let outputs: Vec<_> = detail["toolCalls"].as_array().unwrap().iter().map(|t| t["output"].clone()).collect();
+        assert_eq!(outputs, [serde_json::json!("12 tests passed"), serde_json::json!({"ok": true}), serde_json::json!(null)]);
     }
 }

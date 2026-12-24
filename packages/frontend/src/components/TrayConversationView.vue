@@ -5,6 +5,7 @@
     </div>
     <div v-else-if="data" class="p-3">
       <ConversationDetail
+        ref="detailRef"
         :messages="data.messages"
         :toolCalls="data.toolCalls"
         :tokenUsageByMessage="data.tokenUsageByMessage"
@@ -37,12 +38,9 @@ const contentRef = ref<HTMLElement | null>(null);
 
 const { data, loading, error, fetchDetail, newGroupKeys } = useConversationDetail(props.conversationId);
 
-// Auto-scroll to bottom on initial load
+// Opens at the latest message
+const detailRef = ref<InstanceType<typeof ConversationDetail> | null>(null);
 watch(loading, (isLoading, wasLoading) => {
-  if (wasLoading && !isLoading && contentRef.value) {
-    nextTick(() => {
-      contentRef.value!.scrollTop = contentRef.value!.scrollHeight;
-    });
-  }
+  if (wasLoading && !isLoading) nextTick(() => detailRef.value?.goToLatest());
 });
 </script>

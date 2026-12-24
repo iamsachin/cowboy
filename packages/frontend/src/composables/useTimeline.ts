@@ -1,5 +1,7 @@
 import { ref } from 'vue';
+import type { ToolCallRow } from '../types';
 import type { GroupedTurn } from './useGroupedTurns';
+import { stripXmlTags } from '../utils/content-sanitizer';
 import { answerStart } from '../utils/turn-helpers';
 import { formatTokenCount } from '../utils/format-tokens';
 import { classifyGhostState } from '../utils/ghost-card-state';
@@ -18,6 +20,10 @@ export interface TimelineEvent {
   key: string;
   type: 'user' | 'assistant-group' | 'compaction' | 'subagent' | 'subagent-batch';
   label: string;
+  /** When it happened. */
+  at: string;
+  /** For subagent-batch events: what each sub-agent was asked to do. */
+  detail?: string;
   /** For assistant-group events: the model, only when it differs from the turn before. */
   model?: string;
   turnIndex: number;
@@ -35,9 +41,22 @@ export interface TimelineEvent {
   batchToolCallIds?: string[];
 }
 
+/** The timeline shows two lines, so more text than that is never seen. */
+function shortLabel(text: string): string {
+  const line = stripXmlTags(text).replace(/\[Image[^\]]*\]/g, '').replace(/\s+/g, ' ').trim() || 'Image';
+  return line.length > 120 ? `${line.slice(0, 120)}...` : line;
+}
+
+function subagentName(tc: ToolCallRow): string {
+  const input = tc.input as Record<string, unknown> | null;
+  if (input?.description && typeof input.description === 'string') return input.description;
+  if (input?.prompt && typeof input.prompt === 'string') return input.prompt.slice(0, 40) + (input.prompt.length > 40 ? '...' : '');
+  return 'Subagent';
+}
+
 /**
  * Extract timeline-visible events from grouped turns.
- * Only user messages, assistant groups, and compaction events are shown.
+ * Only the user's messages and commands, assistant groups, sub-agents and compaction events are shown.
  * Pure function -- no Vue reactivity dependency.
  */
 export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
@@ -54,7 +73,16 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
       events.push({
         key: turn.message.id,
         type: 'user',
-        label: text.length > 30 ? text.slice(0, 30) + '...' : text,
+        label: shortLabel(text),
+        at: turn.message.createdAt,
+        turnIndex: i,
+      });
+    } else if (turn.type === 'slash-command') {
+      events.push({
+        key: turn.message.id,
+        type: 'user',
+        label: shortLabel(turn.commandText),
+        at: turn.message.createdAt,
         turnIndex: i,
       });
     } else if (turn.type === 'assistant-group') {
@@ -63,6 +91,7 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
         key: groupKey,
         type: 'assistant-group',
         label: answerStart(turn),
+        at: turn.firstTimestamp,
         ...(turn.model && turn.model !== lastModel ? { model: turn.model } : {}),
         turnIndex: i,
       });
@@ -118,6 +147,8 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
                 key: siblings[0].id,
                 type: 'subagent-batch',
                 label,
+                at: siblings[0].createdAt,
+                detail: siblings.map(subagentName).join(', '),
                 turnIndex: i,
                 parentKey: groupKey,
                 batchAggregate: aggregate,
@@ -126,13 +157,7 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
             } else {
               // runLen === 1 — emit solo subagent event (existing logic).
               const tcSolo = calls[runStart];
-              const input = tcSolo.input as Record<string, unknown> | null;
-              let desc = 'Subagent';
-              if (input?.description && typeof input.description === 'string') {
-                desc = input.description;
-              } else if (input?.prompt && typeof input.prompt === 'string') {
-                desc = input.prompt.slice(0, 40) + (input.prompt.length > 40 ? '...' : '');
-              }
+              const desc = subagentName(tcSolo);
               const summary = tcSolo.subagentSummary;
               const toolCount = summary?.totalToolCalls ?? 0;
               let status: TimelineEvent['status'];
@@ -150,6 +175,7 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
               events.push({
                 key: tcSolo.id,
                 type: 'subagent',
+                at: tcSolo.createdAt,
                 label: `${desc}${toolCount > 0 ? ` \u00b7 ${toolCount} tools` : ''}`,
                 turnIndex: i,
                 parentKey: groupKey,
@@ -166,13 +192,14 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
       events.push({
         key: turn.id,
         type: 'compaction',
+        at: turn.timestamp,
         label: turn.tokensBefore != null && turn.tokensAfter != null
           ? `Compacted ${formatTokenCount(turn.tokensBefore)} → ${formatTokenCount(turn.tokensAfter)}`
           : 'Context compacted',
         turnIndex: i,
       });
     }
-    // Skip: system-group, slash-command, clear-divider, agent-prompt
+    // Skip: system-group, clear-divider, agent-prompt, and agent-report (its sub-agent is listed)
   }
 
   return events;
@@ -181,7 +208,6 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
 // Module-level singleton state (follows useTokenRate pattern)
 const STORAGE_KEY = 'timeline-panel-open';
 const isOpen = ref(true); // default open, hydrated on first useTimeline() call
-const activeKey = ref<string | null>(null);
 let hydrated = false;
 
 export function useTimeline() {
@@ -199,16 +225,11 @@ export function useTimeline() {
     localStorage.setItem(STORAGE_KEY, String(isOpen.value));
   }
 
-  function setActiveKey(key: string | null) {
-    activeKey.value = key;
-  }
-
-  return { isOpen, toggle, activeKey, setActiveKey };
+  return { isOpen, toggle };
 }
 
 /** Reset singleton state -- for testing only */
 export function _resetTimelineState() {
   hydrated = false;
   isOpen.value = true;
-  activeKey.value = null;
 }

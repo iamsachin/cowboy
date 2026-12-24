@@ -2,7 +2,7 @@
   <div class="flex flex-col items-start my-1 w-full">
     <!-- Collapsed indicator (default) -->
     <button
-      class="cursor-pointer select-none flex text-left items-center gap-2 px-3 py-1 rounded-full border border-base-content/20 bg-base-300/30 text-base-content/70 text-xs hover:bg-base-300/50 transition-colors"
+      class="cursor-pointer select-none flex text-left items-center gap-1.5 min-h-6 px-1 rounded text-base-content/70 text-xs hover:text-base-content"
       @click="expanded = !expanded"
       :aria-expanded="expanded"
     >
@@ -67,27 +67,32 @@ const props = defineProps<{
 const expanded = useOpenItem(() => props.group.messages[0].id);
 const fullyExpanded = reactive(new Set<string>());
 
-const categoryLabels: Record<SystemMessageCategory, string> = {
-  'system-reminder': 'System reminder',
-  'skill-instruction': 'Skill instruction',
-  'skill-definition': 'Skill definition',
-  'objective': 'Objective',
-  'system-caveat': 'System caveat',
-  'task-notification': 'Task notification',
-  'interrupt': 'Interrupt',
-  'other': 'System',
+/** What happened, in words: one, and more than one. */
+const categoryLabels: Record<SystemMessageCategory, [string, string]> = {
+  'system-reminder': ['reminder', 'reminders'],
+  'skill-instruction': ['command instruction', 'command instructions'],
+  'skill-definition': ['skill loaded', 'skills loaded'],
+  'objective': ['command instruction', 'command instructions'],
+  'system-caveat': ['note about a local command', 'notes about local commands'],
+  'task-notification': ['background task update', 'background task updates'],
+  'interrupt': ['you stopped the agent', 'you stopped the agent'],
+  'image-note': ['image note', 'image notes'],
+  'usage-limit': ['usage limit notice', 'usage limit notices'],
+  'continued': ['summary of the earlier part', 'summaries of the earlier part'],
+  'other': ['automatic note', 'automatic notes'],
 };
+const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function categoryLabel(category: SystemMessageCategory): string {
-  return categoryLabels[category] ?? 'System';
-}
+const categoryLabel = (category: SystemMessageCategory): string => capitalise((categoryLabels[category] ?? categoryLabels.other)[0]);
 
 const summaryLabel = computed(() => {
-  const count = props.group.count;
-  const uniqueCategories = [...new Set(props.group.categories)];
-  const hints = uniqueCategories.map(c => categoryLabels[c]).join(', ');
-  const noun = count === 1 ? 'system message' : 'system messages';
-  return `${count} ${noun} (${hints})`;
+  const counts = new Map<string, { labels: [string, string]; count: number }>();
+  for (const category of props.group.categories) {
+    const labels = categoryLabels[category] ?? categoryLabels.other;
+    counts.set(labels[0], { labels, count: (counts.get(labels[0])?.count ?? 0) + 1 });
+  }
+  const parts = [...counts.values()].map(({ labels: [one, many], count }) => (count === 1 || one === many ? one : `${count} ${many}`));
+  return capitalise(parts.join(', '));
 });
 </script>
 

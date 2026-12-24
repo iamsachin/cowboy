@@ -3,7 +3,13 @@ import {
   getPreviewSnippet,
   calculateDuration,
   formatMs,
-  truncateOutput,
+  previewText,
+  outputText,
+  toolTarget,
+  expensiveStep,
+  costReason,
+  isTemporaryFile,
+  shortFolder,
   getLastTextContent,
   getToolSummary,
   extractFilenames,
@@ -203,52 +209,81 @@ describe('formatMs', () => {
     expect(formatMs(90000)).toBe('1m 30s');
     expect(formatMs(125000)).toBe('2m 5s');
   });
+
+  it('counts hours from one hour on', () => {
+    expect(formatMs(3_600_000)).toBe('1h 0m');
+    expect(formatMs(9_699_000)).toBe('2h 41m');
+  });
 });
 
-// ── truncateOutput ────────────────────────────────────────────
+// ── previewText ───────────────────────────────────────────────
 
-describe('truncateOutput', () => {
-  it('returns full text with truncated=false when <= 20 lines', () => {
-    const text = 'line1\nline2\nline3';
-    const result = truncateOutput(text);
-    expect(result.text).toBe(text);
-    expect(result.truncated).toBe(false);
+describe('previewText', () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+
+  it('leaves short text alone', () => {
+    expect(previewText('one\ntwo')).toEqual({ text: 'one\ntwo', lines: 2, cut: false });
   });
 
-  it('returns first 20 lines with truncated=true when > 20 lines', () => {
-    const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
-    const text = lines.join('\n');
-    const result = truncateOutput(text);
-    expect(result.truncated).toBe(true);
-    expect(result.text.split('\n')).toHaveLength(20);
-    expect(result.text).toBe(lines.slice(0, 20).join('\n'));
+  it('shows the first 20 lines, or the last 20 of a failed command', () => {
+    expect(previewText(lines.join('\n'))).toEqual({ text: lines.slice(0, 20).join('\n'), lines: 30, cut: true });
+    expect(previewText(lines.join('\n'), true).text).toBe(lines.slice(10).join('\n'));
   });
 
-  it('handles null input gracefully', () => {
-    const result = truncateOutput(null);
-    expect(result.text).toBe('');
-    expect(result.truncated).toBe(false);
+  it('cuts one enormous line as well', () => {
+    const result = previewText(`${'x'.repeat(9000)}END`, true);
+    expect(result.cut).toBe(true);
+    expect(result.text.endsWith('END')).toBe(true);
+    expect(result.text.length).toBe(4000);
+  });
+});
+
+describe('outputText', () => {
+  it('gives text for every kind of result', () => {
+    expect(outputText(null)).toBe('');
+    expect(outputText('done')).toBe('done');
+    expect(outputText({ a: 1 })).toBe('{\n  "a": 1\n}');
+    expect(outputText(0)).toBe('0');
+  });
+});
+
+describe('toolTarget', () => {
+  const bash = (input: unknown) => toolTarget(makeToolCall({ name: 'Bash', input }));
+
+  it('uses the description of a command', () => {
+    expect(bash({ command: 'cd /x && npm test', description: 'Run the tests' })).toBe('Run the tests');
   });
 
-  it('handles undefined input gracefully', () => {
-    const result = truncateOutput(undefined);
-    expect(result.text).toBe('');
-    expect(result.truncated).toBe(false);
+  it('leaves out the change of folder when there is none', () => {
+    expect(bash({ command: 'cd "/Users/me/my app" && npm test' })).toBe('npm test');
+    expect(bash({ command: 'cd /x' })).toBe('cd /x');
+  });
+});
+
+describe('expensive steps', () => {
+  const usage = (cost: number, cacheCreationTokens = 0) => ({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens, cost });
+
+  it('are far above the usual step, and at least a dollar', () => {
+    expect(expensiveStep({ a: usage(0.01), b: usage(0.02), c: usage(5) })).toBe(1);
+    expect(expensiveStep({ a: usage(0.5), b: usage(0.5), c: usage(13) })).toBe(5);
   });
 
-  it('uses JSON.stringify for non-string values', () => {
-    const obj = { key: 'value' };
-    const result = truncateOutput(obj);
-    expect(result.text).toBe(JSON.stringify(obj, null, 2));
-    expect(result.truncated).toBe(false);
+  it('give a reason only when there is one', () => {
+    expect(costReason(usage(13, 400_000))).toContain('of context again');
+    expect(costReason(usage(13))).toBeNull();
+  });
+});
+
+describe('files', () => {
+  it('tells temporary files from the project\'s own', () => {
+    expect(isTemporaryFile('/private/tmp/agent/scratchpad/a.py')).toBe(true);
+    expect(isTemporaryFile('/Users/me/shop/tmp/a.py')).toBe(false);
   });
 
-  it('respects custom maxLines parameter', () => {
-    const lines = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`);
-    const text = lines.join('\n');
-    const result = truncateOutput(text, 5);
-    expect(result.truncated).toBe(true);
-    expect(result.text.split('\n')).toHaveLength(5);
+  it('shortens the folder to the part inside the project', () => {
+    expect(shortFolder('/Users/me/code/shop/src/pages/a.vue', 'shop')).toBe('src/pages');
+    expect(shortFolder('/Users/me/code/shop/a.vue', 'shop')).toBe('');
+    expect(shortFolder('/Users/me/notes/a.md', 'shop')).toBe('~/notes');
   });
 });
 

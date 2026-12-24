@@ -19,7 +19,7 @@
         class="mt-2 w-full max-w-xl bg-base-200 border border-base-300 rounded-lg overflow-hidden"
       >
         <div class="px-3 py-2">
-          <div class="max-h-60 overflow-y-auto text-xs text-base-content/70 whitespace-pre-wrap break-words">
+          <div class="text-xs text-base-content/70 whitespace-pre-wrap break-words">
             {{ turn.message.content }}
           </div>
         </div>

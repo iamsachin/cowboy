@@ -1,4 +1,4 @@
-import { computed, inject, provide, reactive, type InjectionKey } from 'vue';
+import { computed, inject, provide, reactive, ref, type InjectionKey } from 'vue';
 
 const OPEN_ITEMS: InjectionKey<Map<string, boolean>> = Symbol('open-items');
 
@@ -24,3 +24,14 @@ export function useOpenItem(id: () => string, fallback: () => boolean = () => fa
 export function useOpenItems(): Map<string, boolean> {
   return inject(OPEN_ITEMS, () => reactive(new Map<string, boolean>()), true);
 }
+
+const TOOL_CALL_ID: InjectionKey<() => string> = Symbol('tool-call-id');
+
+export const provideToolCallId = (id: () => string): void => provide(TOOL_CALL_ID, id);
+
+/** Whether the long texts of a tool call are shown in full; search sets it to reach a hidden match. */
+export function useShowAll() {
+  const id = inject(TOOL_CALL_ID, null);
+  return id ? useOpenItem(() => showAllKey(id())) : ref(false);
+}
+export const showAllKey = (toolCallId: string): string => `${toolCallId}:all`;

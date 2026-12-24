@@ -5,6 +5,7 @@ import {
   stripXmlTags,
   extractCommandParts,
   highlightSlashCommands,
+  cleanTitle,
 } from '../../src/utils/content-sanitizer';
 
 describe('isSystemInjected', () => {
@@ -104,5 +105,17 @@ describe('highlightSlashCommands', () => {
   it('highlights command at start of string', () => {
     const result = highlightSlashCommands('/research do some work');
     expect(result).toContain('<span class="text-info font-mono font-semibold">/research</span>');
+  });
+});
+
+describe('cleanTitle', () => {
+  it('removes Markdown marks', () => {
+    expect(cleanTitle('## Fix the **login** `form`')).toBe('Fix the login form');
+    expect(cleanTitle('Explain __init__ and issue #12')).toBe('Explain __init__ and issue #12');
+  });
+
+  it('ends a title that was stored cut at a whole word', () => {
+    const stored = 'Please go through the settings page and '.repeat(3).slice(0, 100);
+    expect(cleanTitle(stored)).toBe('Please go through the settings page and Please go through the settings page and Please go through…');
   });
 });

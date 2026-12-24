@@ -11,7 +11,7 @@
         class="relative w-full flex items-start gap-2 py-1.5 px-1 rounded text-left cursor-pointer hover:bg-base-200 transition-colors"
         :class="{ 'bg-primary/10': event.key === activeKey }"
         :aria-current="event.key === activeKey ? 'location' : undefined"
-        :title="event.label"
+        :title="event.detail ? `${event.label}\n${event.detail}` : event.label"
         @click="$emit('navigate', event.key, event.turnIndex, event.parentKey)"
       >
         <!-- Icon -->
@@ -27,9 +27,12 @@
           />
         </div>
         <!-- Label -->
-        <span class="min-w-0">
+        <span class="min-w-0 flex-1">
           <span v-if="event.model" class="block text-xs truncate leading-5 font-mono text-base-content/70">{{ event.model }}</span>
-          <span class="block text-xs truncate leading-5" :class="labelClass(event)">{{ event.label }}</span>
+          <!-- Two lines for what the user wrote and for sub-agents: these are what people look for -->
+          <span class="text-xs leading-5 break-words" :class="[labelClass(event), event.type === 'assistant-group' ? 'block truncate' : 'line-clamp-2']">{{ event.label }}</span>
+          <span v-if="event.detail" class="text-xs leading-5 line-clamp-2 text-base-content/70">{{ event.detail }}</span>
+          <time v-if="event.type !== 'assistant-group'" class="block text-[11px] leading-4 text-base-content/70 tabular-nums">{{ formatTime(event.at) }}</time>
         </span>
       </button>
     </div>
@@ -41,6 +44,7 @@ import {
   User, Bot, Minimize2, Workflow,
   CheckCircle2, XCircle, AlertTriangle, HelpCircle, CirclePause,
 } from 'lucide-vue-next';
+import { formatTime } from '../utils/content-parser';
 import type { TimelineEvent } from '../composables/useTimeline';
 
 defineProps<{
@@ -86,12 +90,12 @@ function iconConfig(event: TimelineEvent) {
 function labelClass(event: TimelineEvent): string {
   switch (event.type) {
     case 'user':
-      return 'text-base-content/80 font-medium';
+      return 'text-base-content font-medium';
     case 'assistant-group':
       return 'text-base-content/70';
     case 'subagent':
     case 'subagent-batch':
-      return 'text-info pl-2';
+      return 'text-info';
     case 'compaction':
       return 'text-base-content/70 italic';
   }

@@ -64,30 +64,29 @@
       @keydown.enter.prevent="expanded = !expanded"
       @keydown.space.prevent="expanded = !expanded"
     >
-      <!-- Row 1: Icon, title, status badge, duration -->
-      <div class="flex items-center gap-2 text-xs">
+      <div class="flex items-start gap-2 text-xs">
         <ChevronRight
-          class="w-3.5 h-3.5 shrink-0 transition-transform"
+          class="w-3.5 h-3.5 mt-px shrink-0 transition-transform"
           :class="{ 'rotate-90': expanded }"
         />
         <Bot class="w-4 h-4 shrink-0 text-info" />
-        <span class="font-medium truncate flex-1">{{ cardTitle }}</span>
-        <span class="badge badge-xs" :class="statusLook.badge">{{ summary?.status }}</span>
-        <component
-          :is="statusLook.icon"
-          class="w-3.5 h-3.5 shrink-0"
-          :class="statusLook.text"
-        />
-        <span class="text-base-content/70 whitespace-nowrap">{{ formattedDuration }}</span>
-        <span v-if="formattedCost" class="text-success whitespace-nowrap">
-          · {{ formattedCost }}
-        </span>
+        <span class="font-medium flex-1 min-w-0 break-words">{{ cardTitle }}</span>
         <span
           v-if="confidenceDotClass"
-          class="inline-block w-2 h-2 rounded-full shrink-0"
+          class="inline-block w-2 h-2 mt-1 rounded-full shrink-0"
           :class="confidenceDotClass"
           :title="`Match confidence: ${summary?.matchConfidence}`"
         ></span>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-2 text-xs text-base-content/70 pl-[22px]">
+        <span class="flex items-center gap-1" :class="statusLook.text">
+          <component :is="statusLook.icon" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          {{ statusLook.label }}
+        </span>
+        <span v-if="formattedDuration">{{ formattedDuration }}</span>
+        <span v-if="formattedCost">{{ formattedCost }}</span>
+        <!-- Succeeded all the same, so this is not an error -->
+        <span v-if="summary?.lastError && !isError">A step failed on the way</span>
       </div>
 
       <!-- Row 2: Tool breakdown -->
@@ -97,7 +96,7 @@
 
       <!-- Row 3: Error (conditional) -->
       <div
-        v-if="summary?.lastError"
+        v-if="summary?.lastError && isError"
         class="text-xs text-error pl-6 truncate"
         :title="summary?.lastError ?? ''"
       >
@@ -136,6 +135,11 @@
 
         <span class="text-base-content/70">Output tokens</span>
         <span>{{ formatTokenCount(summary?.outputTokens ?? 0) }}</span>
+
+        <template v-if="summary?.lastError && !isError">
+          <span class="text-base-content/70">Last failed step</span>
+          <span class="break-words line-clamp-4">{{ summary.lastError }}</span>
+        </template>
 
         <template v-if="(summary?.filesTouched.length ?? 0) > 0">
           <span class="text-base-content/70">Files touched</span>
@@ -231,7 +235,7 @@ import type { ToolCallRow, SubagentSummary, ConversationDetailResponse } from '.
 import { formatTokenCount, formatCost } from '../utils/format-tokens';
 import { getToolIcon } from '../utils/tool-icons';
 import { classifyGhostState } from '../utils/ghost-card-state';
-import { toolTarget } from '../utils/turn-helpers';
+import { formatMs, toolTarget } from '../utils/turn-helpers';
 import { useOpenItem } from '../composables/useOpenItem';
 import { SUBAGENT_COSTS } from '../composables/subagentCosts';
 import BaseExpandableItem from './BaseExpandableItem.vue';
@@ -285,11 +289,11 @@ const isError = computed(() =>
 const statusLook = computed(() => {
   switch (summary.value?.status) {
     case 'error':
-      return { icon: AlertCircle, text: 'text-error', badge: 'badge-error', card: 'border-l-4 border-l-error bg-error/5' };
+      return { icon: AlertCircle, text: 'text-error', label: 'Failed', badge: 'badge-error', card: 'border-error/30 bg-error/10' };
     case 'interrupted':
-      return { icon: CirclePause, text: 'text-warning', badge: 'badge-warning', card: 'border-l-4 border-l-warning bg-warning/5' };
+      return { icon: CirclePause, text: 'text-warning', label: 'Interrupted', badge: 'badge-warning', card: 'border-warning/30 bg-warning/5' };
     default:
-      return { icon: CheckCircle2, text: 'text-success', badge: 'badge-success', card: 'border-l-4 border-l-info bg-info/5' };
+      return { icon: CheckCircle2, text: 'text-success', label: 'Done', badge: 'badge-success', card: 'border-base-300 bg-info/5' };
   }
 });
 
@@ -319,16 +323,7 @@ const cardTitle = computed(() => {
   return 'Subagent task';
 });
 
-const formattedDuration = computed(() => {
-  const ms = summary.value?.durationMs;
-  if (ms == null) return null;
-  if (ms < 1000) return `${ms}ms`;
-  const totalSec = Math.floor(ms / 1000);
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  if (min > 0) return `${min}m ${sec}s`;
-  return `${totalSec}s`;
-});
+const formattedDuration = computed(() => (summary.value?.durationMs == null ? null : formatMs(summary.value.durationMs)));
 
 // The sub-agent's own cost, at its own model's prices and with cached tokens
 const costs = inject(SUBAGENT_COSTS, null);

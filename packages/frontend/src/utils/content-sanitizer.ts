@@ -31,7 +31,8 @@ export function stripXmlTags(text: string): string {
  * These contain `<command-name>/something</command-name>` in raw content.
  */
 export function isSlashCommand(content: string | null): boolean {
-  if (!content) return false;
+  // A summary of an earlier conversation may quote a command
+  if (!content || automaticNote(content.trim())) return false;
   return /<command-name>/.test(content);
 }
 
@@ -51,6 +52,34 @@ export function extractCommandText(content: string): string {
   return args ? `${name} ${args}` : name;
 }
 
+/** Which note Claude Code wrote in the user's name, if any. Matches only the exact openings it uses. */
+export function automaticNote(content: string): 'image-note' | 'usage-limit' | 'continued' | 'other' | null {
+  if (/^(\[Image: original \d[^\]]*\]\s*)+$/.test(content)) return 'image-note';
+  if (/^(\[Usage limit reached;|\[Earlier usage-limit notes|Your claude\.ai usage limit has reset\.)/.test(content)) return 'usage-limit';
+  if (/^(<artifact-content-authored-by-others\/>[^\n]*\n[^\n]*\n)?This session is being continued from a previous conversation/.test(content)) return 'continued';
+  if (/^(\[handback-send-enforce\]|\[SYSTEM NOTIFICATION|The user chose not to turn on |\(Re-invocation of \/|Your task is to create a detailed summary of the conversation so far)/.test(content)) return 'other';
+  return null;
+}
+
+export interface AgentReport {
+  /** The sender's id, which its tool call mentions too. */
+  agentId: string | null;
+  text: string;
+  /** A sub-agent's final report, and not a message from another session. */
+  isReport: boolean;
+}
+
+/** A message another agent sent into this conversation, without the wrapper around it. */
+export function parseAgentReport(content: string | null): AgentReport | null {
+  if (!content || !/^\s*Another Claude session sent a message:/.test(content)) return null;
+  const body = content.replace(/^\s*Another Claude session sent a message:\s*/, '');
+  const agentId = body.match(/^<agent-message[^>]*\bfrom="([^"]+)"/)?.[1] ?? null;
+  const inner = body.replace(/^<agent-message[^>]*>\s*/, '').replace(/\s*<\/agent-message>[\s\S]*$/, '');
+  const isReport = inner.startsWith('[Subagent hand-back]');
+  const text = isReport ? inner.replace(/^[\s\S]*?The report follows:[ \t]*\n?/, '').replace(/^ {2}/gm, '') : inner;
+  return { agentId, text: text.trim(), isReport };
+}
+
 /**
  * Detect if a "user" message is actually system-injected content.
  *
@@ -64,6 +93,9 @@ export function isSystemInjected(content: string | null): boolean {
   if (!content) return false;
   const trimmed = content.trim();
   if (!trimmed) return false;
+
+  // Notes Claude Code adds in the user's name; first, because they may quote any of the below
+  if (automaticNote(trimmed)) return true;
 
   // Slash commands are user actions, not system-injected
   if (isSlashCommand(trimmed)) return false;
@@ -161,9 +193,9 @@ export function cleanTitle(title: string): string {
     return 'Untitled Conversation';
   }
 
-  if (cleaned.length > 200) {
-    return cleaned.slice(0, 200) + '...';
-  }
-
-  return cleaned;
+  // Titles are stored as at most 100 characters, so one of exactly that length was cut
+  const wasCut = [...title].length === 100;
+  const plain = normalized.replace(/\*\*|`/g, '').replace(/(^|\s)#{1,6}\s+/g, '$1').trim();
+  if (plain.length > 200) return `${plain.slice(0, 200).replace(/\s+\S*$/, '')}…`;
+  return wasCut ? `${plain.replace(/\s+\S*$/, '')}…` : plain;
 }

@@ -39,10 +39,12 @@ export function searchTurns(turns: GroupedTurn[], query: string): SearchMatch[] 
       if (turn.messages.some((m) => has(m.content))) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
     } else if (turn.type === 'compaction') {
       if (has(turn.summary)) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
+    } else if (turn.type === 'agent-report') {
+      if (has(`${turn.title}\n${turn.text}`)) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
     } else if (turn.type === 'agent-prompt') {
       if (has(turn.message.content)) matches.push({ turnKey: key, itemId: key, alwaysVisible: false });
     } else if (has(turn.type === 'slash-command' ? turn.commandText : turn.message.content)) {
-      matches.push({ turnKey: key, alwaysVisible: true });
+      matches.push({ turnKey: key, itemId: key, alwaysVisible: true });
     }
   }
   return matches;
@@ -50,13 +52,13 @@ export function searchTurns(turns: GroupedTurn[], query: string): SearchMatch[] 
 
 const HIGHLIGHT = 'conversation-search';
 
-/** Marks the text on screen without touching the page's elements (CSS Custom Highlight API). */
-function highlight(root: HTMLElement | null, query: string, current: Element | null): void {
-  if (typeof CSS === 'undefined' || !CSS.highlights) return; // older macOS: matches are still found and scrolled to
+/** Returns the first place in the current match. Marks the text on screen without touching the page's elements (CSS Custom Highlight API). */
+function highlight(root: HTMLElement | null, query: string, current: Element | null): Range | null {
+  if (typeof CSS === 'undefined' || !CSS.highlights) return null; // older macOS: matches are still found and scrolled to
   CSS.highlights.delete(HIGHLIGHT);
   CSS.highlights.delete(`${HIGHLIGHT}-current`);
   const q = query.trim().toLowerCase();
-  if (!root || !q) return;
+  if (!root || !q) return null;
 
   const ranges: Range[] = [];
   const currentRanges: Range[] = [];
@@ -73,6 +75,7 @@ function highlight(root: HTMLElement | null, query: string, current: Element | n
   }
   CSS.highlights.set(HIGHLIGHT, new Highlight(...ranges));
   CSS.highlights.set(`${HIGHLIGHT}-current`, new Highlight(...currentRanges));
+  return currentRanges[0] ?? null;
 }
 
 export function useConversationSearch(options: {
@@ -81,6 +84,8 @@ export function useConversationSearch(options: {
   isExpanded: (key: string) => boolean;
   /** Opens and scrolls to a match, and returns its element. */
   reveal: (match: SearchMatch) => Promise<Element | null>;
+  /** Brings the word itself into view: its message can be longer than the window. */
+  scrollToMatch?: (range: Range) => void;
 }) {
   const query = ref('');
   const applied = ref('');
@@ -109,7 +114,7 @@ export function useConversationSearch(options: {
     clearTimeout(timer);
     timer = setTimeout(apply, 200);
   });
-  watch([matches, closedMatches], paint, { flush: 'post' });
+  watch([matches, closedMatches], () => { paint(); }, { flush: 'post' });
 
   async function move(step: 1 | -1) {
     apply(); // Enter right after typing searches for what was typed
@@ -118,7 +123,8 @@ export function useConversationSearch(options: {
     const from = currentIndex.value < 0 && step < 0 ? 0 : currentIndex.value;
     currentIndex.value = (from + step + total) % total;
     currentElement = await options.reveal(matches.value[currentIndex.value]);
-    paint();
+    const range = paint();
+    if (range) options.scrollToMatch?.(range);
   }
 
   function close() {

@@ -34,9 +34,18 @@ struct LogLine {
     timestamp: Option<String>,
     #[serde(default)]
     is_compact_summary: Option<bool>,
+    compact_metadata: Option<CompactMetadata>,
     message: Option<serde_json::Value>,
     ai_title: Option<String>,
     custom_title: Option<String>,
+}
+
+/// On the `compact_boundary` line, which comes before the summary.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompactMetadata {
+    pre_tokens: Option<i64>,
+    post_tokens: Option<i64>,
 }
 
 /// Parse a whole Claude Code JSONL file on a blocking thread.
@@ -64,6 +73,7 @@ fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
     // Map of message.id -> accumulated chunks for assistant reconstruction
     let mut chunk_map: HashMap<String, ChunkAccumulator> = HashMap::new();
     let mut buf = Vec::new();
+    let mut boundary: Option<(String, CompactMetadata)> = None;
 
     loop {
         buf.clear();
@@ -82,9 +92,12 @@ fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
         match line.r#type.as_deref() {
             Some("user") => {
                 if line.is_compact_summary.unwrap_or(false) {
+                    // The summary is often written minutes before it is put to use, so its own time is too early
+                    let (at, meta) = boundary.take().unzip();
                     result.compaction_events.push(CompactionEventData {
                         uuid: uuid.clone(),
-                        timestamp: timestamp.clone(),
+                        timestamp: at.unwrap_or_else(|| timestamp.clone()),
+                        tokens: meta.and_then(|m| m.pre_tokens.zip(m.post_tokens)),
                         summary: message
                             .and_then(|m| m.get("content"))
                             .and_then(|c| c.as_str())
@@ -106,6 +119,9 @@ fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
                 continue;
             }
             _ => {
+                if let Some(meta) = line.compact_metadata {
+                    boundary = Some((timestamp, meta));
+                }
                 result.skipped_lines += 1;
                 continue;
             }

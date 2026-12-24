@@ -84,6 +84,8 @@ pub struct ToolUseBlock {
 pub struct CompactionEventData {
     pub uuid: String,
     pub timestamp: String,
+    /// Context size before and after, if the log says so
+    pub tokens: Option<(i64, i64)>,
     pub summary: Option<String>,
 }
 

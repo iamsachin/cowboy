@@ -180,8 +180,10 @@ pub fn normalize_conversation(
             .summary
             .as_ref()
             .map(|s| strip_compaction_preamble(s));
-        let (before, after) =
-            compute_token_delta(&event.timestamp, &parse_result.assistant_messages);
+        let (before, after) = match event.tokens {
+            Some((before, after)) => (Some(before), Some(after)),
+            None => compute_token_delta(&event.timestamp, &parse_result.assistant_messages),
+        };
 
         compaction_events.push(CompactionEventRecord {
             id: generate_id(&[&conversation_id, "compaction", &event.uuid]),
@@ -616,6 +618,20 @@ mod tests {
         );
         assert_eq!(normalized.compaction_events[0].tokens_before, Some(1200)); // 1000 + 200
         assert_eq!(normalized.compaction_events[0].tokens_after, Some(500)); // 500 + 0
+    }
+
+    /// The summary is prepared at 10:00 and put to use at 10:06, while the agent works on
+    #[test]
+    fn compaction_uses_the_boundary_line() {
+        let lines = [
+            r#"{"type":"assistant","uuid":"a1","sessionId":"s1","timestamp":"2024-01-01T10:05:00Z","message":{"role":"assistant","id":"m1","model":"claude-3","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":329000,"output_tokens":500}}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b1","timestamp":"2024-01-01T10:06:00Z","compactMetadata":{"trigger":"auto","preTokens":360000,"postTokens":54000}}"#,
+            r#"{"type":"user","uuid":"c1","sessionId":"s1","timestamp":"2024-01-01T10:00:00Z","isCompactSummary":true,"message":{"role":"user","content":"Summary."}}"#,
+        ];
+        let parsed = parse_jsonl_content(&lines.join("\n")).unwrap();
+        let event = &normalize_conversation(&parsed, "test", None).unwrap().compaction_events[0];
+        assert_eq!(event.timestamp, "2024-01-01T10:06:00Z");
+        assert_eq!((event.tokens_before, event.tokens_after), (Some(360000), Some(54000)));
     }
 
     #[test]

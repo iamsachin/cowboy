@@ -112,6 +112,7 @@ pub async fn init_database(
     .await?;
 
     conn.call(migrate_usage).await?;
+    conn.call(migrate_compactions).await?;
 
     Ok(conn)
 }
@@ -142,6 +143,22 @@ fn migrate_usage(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error>
              (created_at, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens);
          DELETE FROM ingested_files;
          PRAGMA user_version = 1;",
+    )?;
+    tx.commit()
+}
+
+/// Compactions were stored with the time and sizes of when their summary was written, not of when it
+/// was put to use. Reads the logs again; where the log is gone, impossible sizes are removed.
+fn migrate_compactions(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= 2 {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "UPDATE compaction_events SET tokens_before = NULL, tokens_after = NULL WHERE tokens_after >= tokens_before;
+         DELETE FROM ingested_files WHERE EXISTS (SELECT 1 FROM compaction_events);
+         PRAGMA user_version = 2;",
     )?;
     tx.commit()
 }

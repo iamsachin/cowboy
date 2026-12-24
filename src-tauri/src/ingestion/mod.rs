@@ -819,8 +819,9 @@ fn insert_conversation_data(
 
     for ce in &normalized.compaction_events {
         tx.execute(
-            "INSERT OR IGNORE INTO compaction_events (id, conversation_id, timestamp, summary, tokens_before, tokens_after, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO compaction_events (id, conversation_id, timestamp, summary, tokens_before, tokens_after, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT(id) DO UPDATE SET timestamp = excluded.timestamp, tokens_before = excluded.tokens_before, tokens_after = excluded.tokens_after",
             rusqlite::params![
                 ce.id,
                 ce.conversation_id,

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v4.0.0
 
 Cowboy reads the logs still on your Mac again once after this update.
 
@@ -10,6 +10,7 @@ Cowboy reads the logs still on your Mac again once after this update.
 - **Costs by project**: Costs by project, and when you work. Analytics shows which projects cost the most each week, and your busiest hours.
 - **Limits in the menu bar**: Your limits in the menu bar. See how much of the 5-hour and weekly limits is used, and whether it lasts until the reset. Without a status line script that saves the limits, Cowboy shows its own estimate.
 - **Several accounts**: Every Claude account in one place. Switch between them under the logo, or see them combined with the cost of each. The tabs appear once your logs hold a second account.
+- A new look for the window, the menu bar panel, conversations, analytics, memory and settings
 - A page for every project, with its cost, conversations and memory files
 - Hide the projects you don't need
 - Star conversations to find them again

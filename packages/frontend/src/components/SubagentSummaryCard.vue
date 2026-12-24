@@ -52,7 +52,7 @@
   <div
     v-else
     class="border rounded-lg overflow-hidden"
-    :class="cardClasses"
+    :class="statusLook.card"
   >
     <!-- Collapsed: always visible summary -->
     <div class="cursor-pointer select-none p-3 space-y-1" @click="expanded = !expanded">
@@ -64,11 +64,11 @@
         />
         <Bot class="w-4 h-4 shrink-0 text-info" />
         <span class="font-medium truncate flex-1">{{ cardTitle }}</span>
-        <span class="badge badge-xs" :class="statusBadgeClass">{{ summary?.status }}</span>
+        <span class="badge badge-xs" :class="statusLook.badge">{{ summary?.status }}</span>
         <component
-          :is="statusIcon"
+          :is="statusLook.icon"
           class="w-3.5 h-3.5 shrink-0"
-          :class="isError ? 'text-error' : 'text-success'"
+          :class="statusLook.text"
         />
         <span class="text-base-content/50 whitespace-nowrap">{{ formattedDuration }}</span>
         <span v-if="formattedCost" class="text-success/70 whitespace-nowrap">
@@ -120,7 +120,7 @@
 
         <span class="text-base-content/50">Status</span>
         <span>
-          <span class="badge badge-xs" :class="statusBadgeClass">{{ summary?.status }}</span>
+          <span class="badge badge-xs" :class="statusLook.badge">{{ summary?.status }}</span>
         </span>
 
         <span class="text-base-content/50">Input tokens</span>
@@ -131,10 +131,8 @@
 
         <template v-if="(summary?.filesTouched.length ?? 0) > 0">
           <span class="text-base-content/50">Files touched</span>
-          <span>
-            <span class="badge badge-xs badge-ghost">{{ summary?.filesTouched.length ?? 0 }}</span>
-            <span class="ml-1 text-base-content/40">{{ filesTouchedText }}</span>
-          </span>
+          <span class="badge badge-xs badge-ghost">{{ summary?.filesTouched.length ?? 0 }}</span>
+          <span class="col-span-2 text-base-content/40 break-all whitespace-pre-line">{{ filesTouchedText }}</span>
         </template>
       </div>
 
@@ -219,7 +217,7 @@ import { ref, computed, watch } from 'vue';
 import {
   Bot, ChevronRight, CheckCircle2, XCircle, AlertCircle, ExternalLink,
   List as ListIcon,
-  AlertTriangle, HelpCircle, Loader2,
+  AlertTriangle, HelpCircle, Loader2, CirclePause,
 } from 'lucide-vue-next';
 import type { ToolCallRow, SubagentSummary, ConversationDetailResponse } from '../types';
 import { formatTokenCount, formatCost } from '../utils/format-tokens';
@@ -275,17 +273,16 @@ const isError = computed(() =>
   summary.value?.status === 'error' || summary.value?.status === 'interrupted'
 );
 
-const statusIcon = computed(() => isError.value ? AlertCircle : CheckCircle2);
-
-const statusBadgeClass = computed(() =>
-  isError.value ? 'badge-error' : 'badge-success'
-);
-
-const cardClasses = computed(() =>
-  isError.value
-    ? 'border-l-4 border-l-error bg-error/5'
-    : 'border-l-4 border-l-info bg-info/5'
-);
+const statusLook = computed(() => {
+  switch (summary.value?.status) {
+    case 'error':
+      return { icon: AlertCircle, text: 'text-error', badge: 'badge-error', card: 'border-l-4 border-l-error bg-error/5' };
+    case 'interrupted':
+      return { icon: CirclePause, text: 'text-warning', badge: 'badge-warning', card: 'border-l-4 border-l-warning bg-warning/5' };
+    default:
+      return { icon: CheckCircle2, text: 'text-success', badge: 'badge-success', card: 'border-l-4 border-l-info bg-info/5' };
+  }
+});
 
 const subagentType = computed(() => {
   const name = props.toolCall.name;
@@ -357,8 +354,8 @@ const toolBreakdownText = computed(() => {
 
 const filesTouchedText = computed(() => {
   const files = summary.value?.filesTouched ?? [];
-  if (files.length <= 5) return files.join(', ');
-  return files.slice(0, 5).join(', ') + ` +${files.length - 5} more`;
+  if (files.length <= 5) return files.join('\n');
+  return files.slice(0, 5).join('\n') + `\n+${files.length - 5} more`;
 });
 
 const confidenceHint = computed(() => {

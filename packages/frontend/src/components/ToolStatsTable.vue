@@ -13,7 +13,7 @@
             <th
               v-for="col in columns"
               :key="col.key"
-              class="cursor-pointer select-none hover:text-primary"
+              class="cursor-pointer select-none whitespace-nowrap hover:text-primary"
               @click="toggleSort(col.key)"
             >
               <div class="flex items-center gap-1">
@@ -27,7 +27,7 @@
         </thead>
         <tbody>
           <tr v-for="row in sortedData" :key="row.name">
-            <td class="font-mono text-sm">{{ row.name }}</td>
+            <td class="font-mono text-sm break-all">{{ row.name }}</td>
             <td>{{ row.total }}</td>
             <td>{{ formatSuccessRate(row) }}</td>
           </tr>

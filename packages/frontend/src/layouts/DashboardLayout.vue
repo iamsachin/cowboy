@@ -1,7 +1,7 @@
 <template>
   <div class="flex h-screen bg-base-300">
     <AppSidebar v-show="!sidebarHidden" />
-    <main class="flex-1 overflow-y-auto relative">
+    <main ref="mainRef" class="flex-1 overflow-y-auto relative">
       <slot />
     </main>
     <ShortcutCheatSheet />
@@ -11,7 +11,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import AppSidebar from '../components/AppSidebar.vue';
 import ShortcutCheatSheet from '../components/ShortcutCheatSheet.vue';
 import CommandPalette from '../components/CommandPalette.vue';
@@ -20,6 +20,13 @@ import { useCommandPalette } from '../composables/useCommandPalette';
 
 const { register } = useKeyboardShortcuts();
 const router = useRouter();
+const route = useRoute();
+
+// <main> outlives the pages inside it, so a new page would open at the old scroll position
+const mainRef = ref<HTMLElement | null>(null);
+watch(() => route.path, () => {
+  if (mainRef.value) mainRef.value.scrollTop = 0;
+}, { flush: 'post' });
 const { open: openPalette } = useCommandPalette(router);
 
 // Sidebar fully-hidden state (separate from the sidebar's own collapse toggle)

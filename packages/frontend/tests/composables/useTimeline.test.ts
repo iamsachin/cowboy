@@ -451,7 +451,7 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     expect(batches).toHaveLength(1);
     expect(batches[0].label).toBe('2 sub-agents \u00b7 2\u2713');
     expect(batches[0].batchAggregate).toEqual({
-      total: 2, success: 2, error: 0, running: 0, unmatched: 0, missing: 0,
+      total: 2, success: 2, error: 0, interrupted: 0, running: 0, unmatched: 0, missing: 0,
     });
     expect(batches[0].batchToolCallIds).toEqual(['tc-0', 'tc-1']);
     expect(batches[0].key).toBe('tc-0');
@@ -470,7 +470,7 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     expect(batches).toHaveLength(1);
     expect(batches[0].label).toBe('3 sub-agents \u00b7 1\u2713 1\u2717 1\u27F3');
     expect(batches[0].batchAggregate).toEqual({
-      total: 3, success: 1, error: 1, running: 1, unmatched: 0, missing: 0,
+      total: 3, success: 1, error: 1, interrupted: 0, running: 1, unmatched: 0, missing: 0,
     });
   });
 
@@ -510,7 +510,7 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     expect(subs).toHaveLength(2);
   });
 
-  it('interrupted status merges into aggregate.error (matches useSubagentList)', () => {
+  it('interrupted status is counted separately from error', () => {
     const turns: GroupedTurn[] = [
       makeAssistantGroupWithToolCalls('a1', [
         { id: 'tc-0', name: 'Task', subagentSummary: makeSubagentSummary('interrupted'), subagentLinkAttempted: true },
@@ -521,9 +521,9 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     const batches = events.filter(e => e.type === 'subagent-batch');
     expect(batches).toHaveLength(1);
     expect(batches[0].batchAggregate).toEqual({
-      total: 2, success: 0, error: 2, running: 0, unmatched: 0, missing: 0,
+      total: 2, success: 0, error: 1, interrupted: 1, running: 0, unmatched: 0, missing: 0,
     });
-    expect(batches[0].label).toBe('2 sub-agents \u00b7 2\u2717');
+    expect(batches[0].label).toBe('2 sub-agents \u00b7 1\u2717 1\u23F8\uFE0E');
   });
 
   it('solo subagent event shape is unchanged (regression guard: status/subagentConversationId/subagentLinkAttempted still populated)', () => {
@@ -572,7 +572,7 @@ describe('extractTimelineEvents -- parallel subagent batching (IMPR-8)', () => {
     const batches = events.filter(e => e.type === 'subagent-batch');
     expect(batches).toHaveLength(1);
     expect(batches[0].batchAggregate).toEqual({
-      total: 2, success: 0, error: 0, running: 0, unmatched: 1, missing: 1,
+      total: 2, success: 0, error: 0, interrupted: 0, running: 0, unmatched: 1, missing: 1,
     });
     expect(batches[0].label).toBe('2 sub-agents \u00b7 1? 1\u26A0');
   });

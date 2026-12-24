@@ -39,7 +39,7 @@
 <script setup lang="ts">
 import {
   User, Bot, Minimize2, Workflow,
-  CheckCircle2, XCircle, AlertTriangle, HelpCircle,
+  CheckCircle2, XCircle, AlertTriangle, HelpCircle, CirclePause,
 } from 'lucide-vue-next';
 import type { TimelineEvent } from '../composables/useTimeline';
 
@@ -68,7 +68,7 @@ function iconConfig(event: TimelineEvent) {
         case 'error':
           return { icon: XCircle, colorClass: 'text-error' };
         case 'interrupted':
-          return { icon: AlertTriangle, colorClass: 'text-warning' };
+          return { icon: CirclePause, colorClass: 'text-warning' };
         case 'missing':
           return { icon: AlertTriangle, colorClass: 'text-warning' };
         case 'unmatched':

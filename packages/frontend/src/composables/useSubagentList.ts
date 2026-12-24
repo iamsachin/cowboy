@@ -13,7 +13,7 @@ export interface SubagentListEntry {
   ghostState: GhostCardState;
   /**
    * When `ghostState === 'summary'`, mirrors `subagentSummary.status` so chip UI can render
-   * success (green check), error/interrupted (red X). Undefined otherwise.
+   * success (green check), error (red X), interrupted (amber pause). Undefined otherwise.
    */
   summaryStatus?: 'success' | 'error' | 'interrupted';
   /**
@@ -29,8 +29,10 @@ export interface SubagentListAggregate {
   total: number;
   /** summary && status === 'success' */
   success: number;
-  /** summary && status === 'error' || 'interrupted' (merged bucket) */
+  /** summary && status === 'error' */
   error: number;
+  /** summary && status === 'interrupted' */
+  interrupted: number;
   /** ghostState === 'running' */
   running: number;
   /** ghostState === 'unmatched' */
@@ -112,6 +114,7 @@ export function useSubagentList(
       total: 0,
       success: 0,
       error: 0,
+      interrupted: 0,
       running: 0,
       unmatched: 0,
       missing: 0,
@@ -120,8 +123,7 @@ export function useSubagentList(
       counts.total += 1;
       switch (e.ghostState) {
         case 'summary':
-          if (e.summaryStatus === 'success') counts.success += 1;
-          else counts.error += 1; // error + interrupted merge
+          counts[e.summaryStatus ?? 'error'] += 1;
           break;
         case 'running':
           counts.running += 1;

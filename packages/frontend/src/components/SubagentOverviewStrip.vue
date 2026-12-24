@@ -21,6 +21,13 @@
           {{ aggregate.error }}
         </span>
       </template>
+      <template v-if="aggregate.interrupted > 0">
+        <span class="text-base-content/30">·</span>
+        <span class="flex items-center gap-1 text-warning">
+          <CirclePause class="w-3 h-3" aria-hidden="true" />
+          {{ aggregate.interrupted }}
+        </span>
+      </template>
       <template v-if="aggregate.running > 0">
         <span class="text-base-content/30">·</span>
         <span class="flex items-center gap-1 text-info">
@@ -74,6 +81,7 @@ import {
   HelpCircle,
   AlertTriangle,
   Loader2,
+  CirclePause,
 } from 'lucide-vue-next';
 import type {
   SubagentListEntry,
@@ -101,6 +109,9 @@ function chipLook(entry: SubagentListEntry): ChipLook {
     case 'summary':
       if (entry.summaryStatus === 'success') {
         return { class: 'badge-soft badge-success', icon: CheckCircle2 };
+      }
+      if (entry.summaryStatus === 'interrupted') {
+        return { class: 'badge-soft badge-warning', icon: CirclePause };
       }
       return { class: 'badge-soft badge-error', icon: XCircle };
     case 'running':

@@ -83,7 +83,7 @@
               <div class="stat-value text-lg">{{ dbStats.total.toolCalls }}</div>
             </div>
             <div class="stat bg-base-300 rounded-lg p-3">
-              <div class="stat-title text-xs">Token Usage Records</div>
+              <div class="stat-title text-xs whitespace-normal">Token Usage Records</div>
               <div class="stat-value text-lg">{{ dbStats.total.tokenUsage }}</div>
             </div>
           </div>

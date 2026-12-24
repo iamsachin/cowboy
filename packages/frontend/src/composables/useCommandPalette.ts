@@ -43,6 +43,7 @@ const PAGES: PageItem[] = [
   { name: 'Overview', path: '/overview', icon: 'LayoutDashboard' },
   { name: 'Conversations', path: '/conversations', icon: 'MessageSquare' },
   { name: 'Analytics', path: '/analytics', icon: 'BarChart3' },
+  { name: 'Memory', path: '/memory', icon: 'Brain' },
   { name: 'Settings', path: '/settings', icon: 'Settings' },
 ];
 

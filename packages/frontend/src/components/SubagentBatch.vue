@@ -22,6 +22,10 @@
         class="text-error whitespace-nowrap"
       >· {{ aggregate.error }} &#x2717;</span>
       <span
+        v-if="aggregate.interrupted > 0"
+        class="text-warning whitespace-nowrap inline-flex items-center gap-1"
+      >· {{ aggregate.interrupted }} <CirclePause class="w-3 h-3" aria-label="interrupted" /></span>
+      <span
         v-if="aggregate.running > 0"
         class="text-info whitespace-nowrap animate-pulse"
       >· {{ aggregate.running }} &#x27F3;</span>
@@ -55,7 +59,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Workflow } from 'lucide-vue-next';
+import { CirclePause, Workflow } from 'lucide-vue-next';
 import type { ToolCallRow } from '../types';
 import { classifyGhostState } from '../utils/ghost-card-state';
 import SubagentSummaryCard from './SubagentSummaryCard.vue';
@@ -69,12 +73,10 @@ const props = defineProps<{
 
 /**
  * Aggregate state counters derived using the SAME classifier as useSubagentList
- * (classifyGhostState). Interrupted merges into error — mirrors
- * useSubagentList.ts:122-124.
+ * (classifyGhostState).
  *
  * When classifyGhostState returns 'summary', we additionally check
- * subagentSummary.status to split success vs error (otherwise the split would
- * always show 0 for success/error). Non-summary ghost states map 1:1 to their
+ * subagentSummary.status to split success, error and interrupted. Non-summary ghost states map 1:1 to their
  * bucket.
  */
 const aggregate = computed(() => {
@@ -82,6 +84,7 @@ const aggregate = computed(() => {
     total: 0,
     success: 0,
     error: 0,
+    interrupted: 0,
     running: 0,
     unmatched: 0,
     missing: 0,
@@ -96,12 +99,7 @@ const aggregate = computed(() => {
     });
     switch (ghost) {
       case 'summary':
-        // Split success vs error (error + interrupted merged).
-        if (tc.subagentSummary && tc.subagentSummary.status === 'success') {
-          counts.success += 1;
-        } else {
-          counts.error += 1;
-        }
+        counts[tc.subagentSummary?.status ?? 'error'] += 1;
         break;
       case 'running':
         counts.running += 1;

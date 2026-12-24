@@ -106,7 +106,7 @@ describe('useSubagentList', () => {
     expect(aggregate.value.success).toBe(0);
   });
 
-  it('Agent tool call with summary.status=interrupted -> aggregate.error=1 (merged)', () => {
+  it('Agent tool call with summary.status=interrupted -> aggregate.interrupted=1, not error', () => {
     const toolCalls = ref<ToolCallRow[] | undefined>([
       makeToolCall({
         id: 'tc-3',
@@ -117,7 +117,8 @@ describe('useSubagentList', () => {
     const isActive = ref(false);
     const { aggregate, subagents } = useSubagentList(toolCalls, isActive);
     expect(subagents.value[0].summaryStatus).toBe('interrupted');
-    expect(aggregate.value.error).toBe(1);
+    expect(aggregate.value.interrupted).toBe(1);
+    expect(aggregate.value.error).toBe(0);
   });
 
   it('running: no summary, no link, flag false -> ghostState=running, summaryStatus undefined', () => {

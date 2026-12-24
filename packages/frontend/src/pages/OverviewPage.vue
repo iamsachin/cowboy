@@ -106,7 +106,19 @@
       <TopSubagentConversationsWidget />
 
       <!-- Conversation Table -->
-      <ConversationTable />
+      <div class="bg-base-200 rounded-lg p-4">
+        <h2 class="text-lg font-semibold mb-3">Conversations</h2>
+        <ConversationTable
+          :data="conversations"
+          :loading="conversationsLoading"
+          :page="page"
+          :sort-field="sortField"
+          :sort-order="sortOrder"
+          :new-ids="newIds"
+          @sort="setSort"
+          @page="setPage"
+        />
+      </div>
     </template>
   </div>
 </template>
@@ -126,9 +138,13 @@ import TopConversationsWidget from '../components/TopConversationsWidget.vue';
 import TopSubagentConversationsWidget from '../components/TopSubagentConversationsWidget.vue';
 import { useDateRange } from '../composables/useDateRange';
 import { useAnalytics } from '../composables/useAnalytics';
+import { useConversations } from '../composables/useConversations';
 
 const { preset, isCustom, customFrom, customTo } = useDateRange();
 const { overview, timeseries, modelDistribution, loading, error } = useAnalytics();
+const {
+  data: conversations, loading: conversationsLoading, page, sortField, sortOrder, newIds, setSort, setPage,
+} = useConversations();
 
 const numberFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const currencyFormatter = new Intl.NumberFormat('en-US', {

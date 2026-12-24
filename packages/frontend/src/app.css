@@ -31,6 +31,13 @@
 
 /* Light theme (emerald) overrides */
 [data-theme="emerald"] {
+  /* Same blue primary, teal secondary and pill shape as the dark theme */
+  --color-primary: oklch(0.55 0.18 250);
+  --color-primary-content: oklch(0.98 0 0);
+  --color-secondary: oklch(0.55 0.11 168);
+  --color-secondary-content: oklch(0.98 0 0);
+  --radius-field: 2rem;
+
   /* Heatmap color levels (GitHub-style green progression on light) */
   --heatmap-0: oklch(0.90 0 0);
   --heatmap-1: oklch(0.82 0.06 145);

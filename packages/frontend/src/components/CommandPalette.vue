@@ -153,6 +153,7 @@ import {
   MessageSquare,
   Bot,
   BarChart3,
+  Brain,
   ClipboardList,
   Settings,
 } from 'lucide-vue-next';
@@ -191,6 +192,7 @@ const iconMap: Record<string, Component> = {
   MessageSquare,
   Bot,
   BarChart3,
+  Brain,
   ClipboardList,
   Settings,
 };

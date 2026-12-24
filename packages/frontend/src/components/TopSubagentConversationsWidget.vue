@@ -41,7 +41,7 @@
             <td class="whitespace-nowrap text-xs">
               <span v-if="row.successCount > 0" class="text-success mr-2">{{ row.successCount }} ✓</span>
               <span v-if="row.errorCount > 0" class="text-error mr-2">{{ row.errorCount }} ✗</span>
-              <span v-if="row.interruptedCount > 0" class="text-warning">{{ row.interruptedCount }} ⏸</span>
+              <span v-if="row.interruptedCount > 0" class="text-warning inline-flex items-center gap-1">{{ row.interruptedCount }} <CirclePause class="w-3 h-3" aria-label="interrupted" /></span>
             </td>
           </tr>
         </tbody>
@@ -53,6 +53,7 @@
 <script setup lang="ts">
 import { ref, watch, onScopeDispose } from 'vue';
 import { useRouter } from 'vue-router';
+import { CirclePause } from 'lucide-vue-next';
 import { useDateRange } from '../composables/useDateRange';
 import { useWebSocket } from '../composables/useWebSocket';
 import type { TopSubagentConversationRow } from '../types/api';

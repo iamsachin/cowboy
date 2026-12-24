@@ -6,6 +6,7 @@ export interface BatchAggregate {
   total: number;
   success: number;
   error: number;
+  interrupted: number;
   running: number;
   unmatched: number;
   missing: number;
@@ -81,15 +82,12 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
               const siblings = calls.slice(runStart, j);
               const aggregate: BatchAggregate = {
                 total: siblings.length,
-                success: 0, error: 0, running: 0, unmatched: 0, missing: 0,
+                success: 0, error: 0, interrupted: 0, running: 0, unmatched: 0, missing: 0,
               };
               for (const sib of siblings) {
                 const sibSummary = sib.subagentSummary;
                 if (sibSummary) {
-                  // 'success' / 'error' / 'interrupted' — interrupted merges into error
-                  // (matches useSubagentList convention).
-                  if (sibSummary.status === 'success') aggregate.success += 1;
-                  else aggregate.error += 1;
+                  aggregate[sibSummary.status] += 1;
                 } else {
                   const ghost = classifyGhostState({
                     subagentSummary: null,
@@ -105,6 +103,8 @@ export function extractTimelineEvents(turns: GroupedTurn[]): TimelineEvent[] {
               const labelParts: string[] = [];
               if (aggregate.success > 0) labelParts.push(`${aggregate.success}\u2713`);
               if (aggregate.error > 0) labelParts.push(`${aggregate.error}\u2717`);
+              // U+FE0E keeps the pause sign as text instead of an emoji
+              if (aggregate.interrupted > 0) labelParts.push(`${aggregate.interrupted}\u23F8\uFE0E`);
               if (aggregate.running > 0) labelParts.push(`${aggregate.running}\u27F3`);
               if (aggregate.unmatched > 0) labelParts.push(`${aggregate.unmatched}?`);
               if (aggregate.missing > 0) labelParts.push(`${aggregate.missing}\u26A0`);

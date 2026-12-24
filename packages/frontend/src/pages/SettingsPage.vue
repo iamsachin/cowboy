@@ -238,22 +238,11 @@
 
           <div class="flex items-center justify-between gap-4 text-sm">
             <span>Cowboy {{ currentVersion ?? '…' }}</span>
-            <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates">
+            <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates()">
               <Loader2 v-if="checking" class="w-4 h-4 animate-spin" />
               <RefreshCw v-else class="w-4 h-4" />
               Check for updates
             </button>
-          </div>
-
-          <div v-if="updateVersion" role="status" class="bg-base-300 rounded-lg p-4 space-y-3 text-sm">
-            <p class="font-medium">Cowboy {{ updateVersion }} is available.</p>
-            <div class="flex items-center gap-2">
-              <button class="btn btn-sm btn-primary" :disabled="installing" @click="installUpdate">
-                <Loader2 v-if="installing" class="w-4 h-4 animate-spin" />
-                {{ installing ? 'Installing…' : 'Install and restart' }}
-              </button>
-              <button class="btn btn-sm btn-ghost" @click="openReleasePage">Open download page</button>
-            </div>
           </div>
         </div>
       </div>
@@ -292,15 +281,7 @@ const {
 } = useSettings();
 
 const { success: toastSuccess, error: toastError } = useToast();
-const {
-  currentVersion,
-  updateVersion,
-  checking,
-  installing,
-  checkForUpdates,
-  installUpdate,
-  openReleasePage,
-} = useUpdateCheck();
+const { currentVersion, checking, checkForUpdates } = useUpdateCheck();
 
 // Countdown confirmation state
 const countdownAction = ref<string | null>(null);

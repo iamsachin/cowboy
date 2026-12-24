@@ -19,21 +19,22 @@
       <RouterView :key="$route.fullPath" />
     </DashboardLayout>
     <ToastContainer />
+    <UpdateDialog />
   </template>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { RouterView, useRoute, useRouter } from 'vue-router';
+import { RouterView, useRoute } from 'vue-router';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import DashboardLayout from './layouts/DashboardLayout.vue';
 import ToastContainer from './components/ToastContainer.vue';
+import UpdateDialog from './components/UpdateDialog.vue';
 import { API_BASE } from './utils/api-base';
 import { useUpdateCheck } from './composables/useUpdateCheck';
 
 const route = useRoute();
-const router = useRouter();
 const { checkForUpdates } = useUpdateCheck();
 const isTrayPanel = computed(() => route.path === '/tray-panel');
 
@@ -67,6 +68,7 @@ function checkHealth() {
       if (data && data.status === 'ok') {
         backendReady.value = true;
         cleanup();
+        if (import.meta.env.PROD && isTauri() && !isTrayPanel.value) checkForUpdates({ background: true });
       }
     })
     .catch(() => {
@@ -85,15 +87,18 @@ function cleanup() {
   }
 }
 
+let updateTimer: ReturnType<typeof setInterval> | undefined;
 let unlistenUpdates: Promise<() => void> | null = null;
 
 onMounted(() => {
   // "Check for Updates…" in the app menu, sent to the main window only
   if (isTauri() && !isTrayPanel.value) {
     unlistenUpdates = listen('check-for-updates', () => {
-      router.push('/settings');
       checkForUpdates();
     });
+    if (import.meta.env.PROD) {
+      updateTimer = setInterval(() => checkForUpdates({ background: true }), 24 * 60 * 60 * 1000);
+    }
   }
 
   // Poll /api/health every 500ms
@@ -114,6 +119,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   cleanup();
+  clearInterval(updateTimer);
   unlistenUpdates?.then((off) => off());
 });
 </script>

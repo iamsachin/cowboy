@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.9.0
+
+- Add an update window with the release notes, download progress and the Homebrew command
+- Check for updates when Cowboy opens and once a day while it runs
+
 ## v3.8.1
 
 - Add prices for Claude Opus 5.6, Sonnet 5.6, and Mythos 5, 5.1 and 5.2. Usage already recorded for these models is now included in your totals

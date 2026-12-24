@@ -36,18 +36,39 @@ async fn find_update(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
     updater.check().await.map_err(|e| e.to_string())
 }
 
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
 /// Returns the newer version, if there is one.
 #[tauri::command]
-async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    Ok(find_update(&app).await?.map(|u| u.version))
+async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    Ok(find_update(&app).await?.map(|u| UpdateInfo { version: u.version, notes: u.body }))
 }
 
 /// Downloads the update, checks its signature, replaces the app and restarts it.
+/// Sends the download progress in percent.
 #[tauri::command]
-async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+async fn install_update(
+    app: tauri::AppHandle,
+    on_progress: tauri::ipc::Channel<u64>,
+) -> Result<(), String> {
     let update = find_update(&app).await?.ok_or("No update found")?;
+    let (mut downloaded, mut sent) = (0u64, 0u64);
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            |chunk, total| {
+                downloaded += chunk as u64;
+                let percent = total.filter(|t| *t > 0).map_or(0, |t| downloaded * 100 / t);
+                if percent > sent {
+                    sent = percent;
+                    let _ = on_progress.send(percent);
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| e.to_string())?;
     app.restart()

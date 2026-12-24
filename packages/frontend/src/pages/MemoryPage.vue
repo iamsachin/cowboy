@@ -1,5 +1,6 @@
 <template>
-  <div class="px-4 pt-2 pb-4 space-y-4">
+  <!-- As high as the window: the list and the content scroll on their own -->
+  <div class="h-full flex flex-col gap-4 px-4 pt-2 pb-4">
     <div class="flex items-center gap-3" data-tauri-drag-region="deep">
       <h1 class="text-2xl font-bold">Memory</h1>
       <button class="btn btn-ghost btn-sm btn-square" aria-label="Reload memory" title="Reload memory" @click="reload">
@@ -12,9 +13,9 @@
       No project memory found. Claude Code writes it to <code>~/.claude/projects/&lt;project&gt;/memory/</code>.
     </div>
 
-    <div v-else-if="data" class="flex gap-4 min-h-0">
+    <div v-else-if="data" class="flex-1 min-h-0 flex gap-4">
       <!-- Search, projects and their files -->
-      <nav class="w-64 shrink-0 self-start bg-base-200 rounded-box p-2" aria-label="Memory files">
+      <nav class="w-64 shrink-0 self-start max-h-full overflow-y-auto bg-base-200 rounded-box p-2" aria-label="Memory files">
         <label class="input input-sm w-full mb-2">
           <Search class="w-4 h-4 text-base-content/70 shrink-0" aria-hidden="true" />
           <input v-model="search" type="search" placeholder="Search memory" aria-label="Search memory" />
@@ -47,8 +48,8 @@
       </nav>
 
       <!-- Selected file -->
-      <div v-if="current" class="flex-1 min-w-0 card bg-base-200 self-start">
-        <div class="card-body p-4 gap-3">
+      <div v-if="current" :key="`${currentProject?.path}/${current.name}`" tabindex="0" role="region" :aria-label="current.name" class="flex-1 min-w-0 self-start max-h-full overflow-y-auto card bg-base-200">
+        <div class="card-body shrink-0 p-4 gap-3">
           <div class="text-xs text-base-content/70 font-mono break-all">{{ currentProject?.path }}/{{ current.name }}</div>
           <div v-if="parsed.meta.length" class="flex flex-wrap gap-2">
             <span v-for="([k, v], i) in parsed.meta" :key="i" class="badge badge-ghost badge-sm gap-1 h-auto">

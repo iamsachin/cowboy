@@ -1,5 +1,6 @@
 <template>
-  <div class="px-4 pt-2 pb-4 space-y-4">
+  <!-- As high as the window: the list and the content scroll on their own -->
+  <div class="h-full flex flex-col gap-4 px-4 pt-2 pb-4">
     <h1 class="text-2xl font-bold" data-tauri-drag-region>Settings</h1>
 
     <LoadError v-if="error" what="settings" @retry="reload" />
@@ -7,8 +8,8 @@
       <span class="loading loading-spinner loading-md" role="status" aria-label="Loading"></span>
     </div>
 
-    <div v-else class="flex gap-4">
-      <nav class="w-52 shrink-0 self-start bg-base-200 rounded-box p-2" aria-label="Settings sections">
+    <div v-else class="flex-1 min-h-0 flex gap-4">
+      <nav class="w-52 shrink-0 self-start max-h-full overflow-y-auto bg-base-200 rounded-box p-2" aria-label="Settings sections">
         <ul class="menu menu-sm w-full p-0">
           <li v-for="s in sections" :key="s">
             <button :class="{ 'menu-active': s === section }" :aria-current="s === section ? 'true' : undefined" @click="chosen = s">{{ s }}</button>
@@ -16,7 +17,7 @@
         </ul>
       </nav>
 
-      <section class="flex-1 min-w-0 self-start card bg-base-200 px-5 py-2 divide-y divide-base-content/10" :aria-label="section">
+      <section :key="section" tabindex="0" class="flex-1 min-w-0 self-start max-h-full overflow-y-auto *:shrink-0 card bg-base-200 px-5 py-2 divide-y divide-base-content/10" :aria-label="section">
         <template v-if="section === 'General'">
           <SettingRow title="Appearance"><ThemeToggle labels /></SettingRow>
           <SettingRow title="Version" :description="`Cowboy ${currentVersion ?? '…'}`">

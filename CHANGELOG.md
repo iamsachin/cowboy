@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## v4.1.0
 
 ### New
 
-- Memory shows what Claude reads at the start of a conversation in a project: CLAUDE.md files, rules, memory and skills, with their size
-- See how often each skill is used, and which hooks and MCP servers are active
-- Conversations show why a turn was expensive, for example a long break after which Claude had to read everything again. Analytics adds up what such breaks cost
-- Search finds the conversations that changed a file, and "Files changed" links to them
-- Memory and CLAUDE.md files can be edited in Cowboy. It asks before replacing a change that Claude made in the meantime
+- **What Claude reads**: What Claude reads in each project. Memory lists the CLAUDE.md files, rules, memory and skills in order, with their size, and how often each skill is used.
+- **Expensive turns**: See why a turn was expensive. A line marks each long break after which Claude had to read everything again, with its extra cost. Analytics adds them up.
+- **Find by file**: Find the conversations that changed a file. Type its name in the search, or follow the link under "Files changed".
+- **Edit memory**: Edit memory and CLAUDE.md files in Cowboy. It asks before replacing a change that Claude made in the meantime.
+- Memory also shows which hooks and MCP servers are active in a project
 
 ### Fixed
 

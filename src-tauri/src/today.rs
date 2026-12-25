@@ -214,6 +214,21 @@ fn read_running(conn: &Connection, account: &Option<String>) -> rusqlite::Result
         .collect()
 }
 
+/// Same rule as `chatLines` in the panel: a chat that waits for the user is not working.
+fn is_working(chat: &RunningChat, now: DateTime<Utc>) -> bool {
+    if let Some(at) = &chat.answered_at {
+        // Text can be logged moments before the step that follows it
+        return at.parse::<DateTime<Utc>>().is_ok_and(|at| now - at <= Duration::seconds(10));
+    }
+    !chat.steps.first().is_some_and(|s| s.status.is_none() && matches!(s.name.as_str(), "AskUserQuestion" | "ExitPlanMode"))
+}
+
+/// Whether Claude is working in any chat that isn't hidden
+pub fn any_working(conn: &Connection) -> rusqlite::Result<bool> {
+    let now = Utc::now();
+    Ok(read_running(conn, &None)?.iter().any(|chat| is_working(chat, now)))
+}
+
 /// The way times are stored, so they compare as text.
 fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -300,6 +315,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_chat_that_waits_for_the_user_is_not_working() {
+        let now = at("10:00");
+        let chat = |step: Option<(&str, Option<&str>)>, answered: Option<i64>| RunningChat {
+            id: "c".into(),
+            steps: step
+                .map(|(name, status)| Step { name: name.into(), detail: None, at: stamp(now), status: status.map(Into::into) })
+                .into_iter()
+                .collect(),
+            answered_at: answered.map(|seconds| stamp(now - Duration::seconds(seconds))),
+            last_at: None,
+        };
+        assert!(is_working(&chat(None, None), now)); // thinking
+        assert!(is_working(&chat(Some(("Bash", None)), None), now));
+        assert!(is_working(&chat(Some(("AskUserQuestion", Some("success"))), None), now));
+        assert!(is_working(&chat(None, Some(5)), now)); // still writing
+        assert!(!is_working(&chat(None, Some(11)), now));
+        assert!(!is_working(&chat(Some(("AskUserQuestion", None)), None), now));
+        assert!(!is_working(&chat(Some(("ExitPlanMode", None)), None), now));
+    }
+
     #[tokio::test]
     async fn reads_todays_numbers_and_the_running_chat() {
         let dir = tempfile::tempdir().unwrap();
@@ -340,6 +376,7 @@ mod tests {
             .await
             .unwrap();
 
+        assert!(!state.db.call(|conn| any_working(conn)).await.unwrap()); // answered long ago; the other chat is hidden
         let Json(other) = today(State(state.clone()), Query(TodayParams { day_start, account: Some("w".into()) })).await.ok().unwrap();
         assert_eq!((other.projects.len(), other.commands, other.usual_cost, other.running.len()), (0, 0, None, 0));
         let Json(t) = today(State(state), Query(TodayParams { day_start, account: None })).await.ok().unwrap();

@@ -4,7 +4,7 @@
       v-for="option in THEMES"
       :key="option.value"
       class="join-item btn btn-xs"
-      :class="preference === option.value ? 'btn-active' : 'btn-ghost'"
+      :class="preference === option.value ? 'btn-primary' : 'btn-ghost'"
       :aria-pressed="preference === option.value"
       :aria-label="`${option.label} theme`"
       :title="`${option.label} theme`"

@@ -114,6 +114,13 @@ pub async fn init_database(
     conn.call(migrate_usage).await?;
     conn.call(migrate_compactions).await?;
     conn.call(migrate_accounts).await?;
+    conn.call(|conn| {
+        if conn.prepare("SELECT menu_bar_limit FROM settings LIMIT 0").is_err() {
+            conn.execute_batch("ALTER TABLE settings ADD COLUMN menu_bar_limit TEXT NOT NULL DEFAULT 'percent';")?;
+        }
+        Ok::<(), rusqlite::Error>(())
+    })
+    .await?;
 
     Ok(conn)
 }
@@ -328,6 +335,8 @@ mod tests {
                 "ALTER TABLE token_usage DROP COLUMN cache_creation_1h_tokens;
                  ALTER TABLE conversations DROP COLUMN account;
                  ALTER TABLE settings DROP COLUMN more_log_folders;
+                 ALTER TABLE settings DROP COLUMN menu_bar_limit;
+                 INSERT INTO settings (id) VALUES (1);
                  INSERT INTO conversations (id, agent, created_at, updated_at) VALUES ('a','claude-code','x','x'),('b','claude-code','x','x');
                  INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at)
                      VALUES ('1','a','m',5,'t1'),('2','b','m',5,'t1'),('3','b','m',7,'t2');
@@ -339,6 +348,8 @@ mod tests {
             let conn = init_database(path.clone()).await.unwrap();
             let got: (i64, i64, i64) = conn
                 .call(|c| {
+                    let style: String = c.query_row("SELECT menu_bar_limit FROM settings", [], |r| r.get(0))?;
+                    assert_eq!(style, "percent");
                     c.query_row(
                         "SELECT (SELECT count(*) FROM token_usage), (SELECT sum(output_tokens + cache_creation_1h_tokens) FROM token_usage), (SELECT count(*) FROM conversations)",
                         [],

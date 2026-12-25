@@ -20,6 +20,18 @@
       <section :key="section" tabindex="0" class="flex-1 min-w-0 self-start max-h-full overflow-y-auto *:shrink-0 card bg-base-200 px-5 py-2 divide-y divide-base-content/10" :aria-label="section">
         <template v-if="section === 'General'">
           <SettingRow title="Appearance"><ThemeToggle /></SettingRow>
+          <SettingRow title="5-hour limit in the menu bar" :description="limitMissing ? 'Shows once a Claude Code status line script saves your limits.' : 'How much of it is used, next to the star'">
+            <div class="join" role="group" aria-label="5-hour limit in the menu bar">
+              <button
+                v-for="[value, label] in LIMIT_STYLES"
+                :key="value"
+                class="join-item btn btn-xs"
+                :class="settings.menuBarLimit === value ? 'btn-primary' : 'btn-ghost'"
+                :aria-pressed="settings.menuBarLimit === value"
+                @click="setLimitStyle(value)"
+              >{{ label }}</button>
+            </div>
+          </SettingRow>
           <SettingRow title="Version" :description="`Cowboy ${currentVersion ?? '…'}`">
             <button class="btn btn-sm btn-ghost" @click="chosen = WHATS_NEW">What's new</button>
             <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates()">
@@ -174,7 +186,8 @@ import ThemeToggle from '../components/ThemeToggle.vue';
 import WhatsNew from '../components/WhatsNew.vue';
 import { useAccounts } from '../composables/useAccounts';
 import { useHiddenProjects } from '../composables/useHiddenProjects';
-import { useSettings, type PathValidationResult, type SettingsResponse } from '../composables/useSettings';
+import { useLimits } from '../composables/useLimits';
+import { useSettings, type LimitStyle, type PathValidationResult, type SettingsResponse } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
 import { useUpdateCheck } from '../composables/useUpdateCheck';
 import { WHATS_NEW } from '../composables/useWhatsNew';
@@ -183,7 +196,7 @@ import { formatDay, localDay } from '../utils/dates';
 
 const {
   settings, error, reload, dbStats, ingestion,
-  saveAgentSettings, validatePath, clearDatabase, readLogsAgain,
+  saveAgentSettings, saveMenuBarLimit, validatePath, clearDatabase, readLogsAgain,
 } = useSettings();
 const { hidden, setHidden } = useHiddenProjects();
 const { currentVersion, checking, checkForUpdates } = useUpdateCheck();
@@ -208,6 +221,20 @@ const lastRead = computed(() => {
   const day = localDay(date) === localDay(new Date()) ? 'Today' : formatDay(at);
   return `${day} at ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 });
+
+// ── Menu bar ───────────────────────────────────────────────────────
+
+const LIMIT_STYLES: [LimitStyle, string][] = [['percent', 'Percentage'], ['bar', 'Bar'], ['none', 'Nothing']];
+const { limits, checked } = useLimits();
+const limitMissing = computed(() => checked.value && limits.value.length === 0);
+
+async function setLimitStyle(style: LimitStyle) {
+  try {
+    await saveMenuBarLimit(style);
+  } catch {
+    toast.error("Couldn't save the setting", 'The menu bar is as it was.', { label: 'Try again', run: () => setLimitStyle(style) });
+  }
+}
 
 // ── Log folder ─────────────────────────────────────────────────────
 

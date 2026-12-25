@@ -85,6 +85,17 @@ fn file_of(account: Option<&str>) -> Option<String> {
     name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)).then(|| format!("{FILE}-{name}.json"))
 }
 
+/// The 5-hour limit still running at `now`, in whole percent
+fn session_percent(limits: &[Limit], now: DateTime<Utc>) -> Option<i64> {
+    limits.iter().find(|l| l.group == "session" && l.name.is_none() && l.resets_at > now).map(|l| l.percent.round() as i64)
+}
+
+/// How much of the 5-hour limit is used, for the account used last
+pub async fn current_session() -> Option<i64> {
+    let text = tokio::fs::read_to_string(format!("{FILE}.json")).await.ok()?;
+    session_percent(&parse(&text), Utc::now())
+}
+
 async fn limits(Query(params): Query<AccountParam>) -> Json<Limits> {
     let Some(file) = file_of(params.account.as_deref()) else {
         return Json(Limits { limits: vec![], updated_at: None });
@@ -115,6 +126,13 @@ mod tests {
             ("weekly".into(), Some("Fable".into()), 28.0),
             ("weekly".to_string(), Some("Model".to_string()), 1.0),
         ]);
+    }
+
+    #[test]
+    fn the_5_hour_limit_counts_until_its_reset() {
+        let limits = parse(r#"{"five_hour":{"utilization":30.6,"resets_at":"2026-12-25T02:40:00+00:00"},"seven_day":{"utilization":9,"resets_at":"2026-12-28T02:40:00+00:00"}}"#);
+        assert_eq!(session_percent(&limits, "2026-12-25T02:39:00Z".parse().unwrap()), Some(31));
+        assert_eq!(session_percent(&limits, "2026-12-25T02:41:00Z".parse().unwrap()), None);
     }
 
     #[test]

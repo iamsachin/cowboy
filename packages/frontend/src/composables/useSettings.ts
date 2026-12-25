@@ -2,12 +2,16 @@ import { ref, onBeforeUnmount } from 'vue';
 import { API_BASE } from '../utils/api-base';
 import { useLiveFetch } from './useLiveFetch';
 
+/** How the menu bar shows the 5-hour limit */
+export type LimitStyle = 'percent' | 'bar' | 'none';
+
 export interface SettingsResponse {
   id: number;
   claudeCodePath: string;
   claudeCodeEnabled: boolean;
   /** Read besides claudeCodePath */
   moreLogFolders: string[];
+  menuBarLimit: LimitStyle;
 }
 
 export interface PathValidationResult {
@@ -68,9 +72,13 @@ export function useSettings() {
     reload,
     dbStats,
     ingestion,
-    async saveAgentSettings(data: Omit<SettingsResponse, 'id'>) {
+    async saveAgentSettings(data: Omit<SettingsResponse, 'id' | 'menuBarLimit'>) {
       settings.value = await send('PUT', '/api/settings/agent', data);
       followIngestion();
+    },
+    async saveMenuBarLimit(limit: LimitStyle) {
+      await send('PUT', '/api/settings/menu-bar', { limit });
+      if (settings.value) settings.value = { ...settings.value, menuBarLimit: limit };
     },
     validatePath: (path: string): Promise<PathValidationResult> =>
       send('POST', '/api/settings/validate-path', { path, agent: 'claude-code' }),

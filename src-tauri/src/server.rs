@@ -64,6 +64,7 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
         .merge(today::routes())
         .merge(limits::routes())
         .merge(settings::routes())
+        .merge(crate::tray::routes())
         .merge(accounts::routes())
         .merge(memory::routes())
         .merge(context::routes())

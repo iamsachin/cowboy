@@ -31,6 +31,7 @@ pub struct SettingsResponse {
     pub claude_code_enabled: bool,
     /// Read besides claude_code_path
     pub more_log_folders: Vec<String>,
+    pub menu_bar_limit: crate::tray::LimitStyle,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +112,7 @@ pub fn log_folders(conn: &tokio_rusqlite::rusqlite::Connection) -> (Vec<String>,
     (folders, enabled)
 }
 
-const SETTINGS_COLUMNS: &str = "id, claude_code_path, claude_code_enabled, more_log_folders";
+const SETTINGS_COLUMNS: &str = "id, claude_code_path, claude_code_enabled, more_log_folders, menu_bar_limit";
 
 fn map_settings_row(row: &tokio_rusqlite::rusqlite::Row) -> tokio_rusqlite::rusqlite::Result<SettingsResponse> {
     Ok(SettingsResponse {
@@ -119,6 +120,7 @@ fn map_settings_row(row: &tokio_rusqlite::rusqlite::Row) -> tokio_rusqlite::rusq
         claude_code_path: row.get(1)?,
         claude_code_enabled: row.get::<_, i32>(2)? != 0,
         more_log_folders: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
+        menu_bar_limit: crate::tray::LimitStyle::from_name(&row.get::<_, String>(4)?),
     })
 }
 

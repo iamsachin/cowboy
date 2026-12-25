@@ -138,6 +138,7 @@ mod context;
 mod memory;
 mod settings;
 mod today;
+mod tray;
 mod watcher;
 mod websocket;
 
@@ -194,9 +195,8 @@ pub fn run() {
 
             // -- System tray (no native menu — panel acts as the dropdown) --
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
-            TrayIconBuilder::new()
-                .icon(tray_icon)
-                .icon_as_template(true)
+            let tray = TrayIconBuilder::new()
+                .icon_templated(tray_icon)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { button, button_state, position, .. } = &event {
                         if *button == tauri::tray::MouseButton::Left
@@ -227,6 +227,13 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            let tray_db = db.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = tray::keep_current(tray, tray_db).await {
+                    eprintln!("Menu bar icon: {e}");
+                }
+            });
 
             // Spawn the axum HTTP server; without it the window has no data, so explain and quit
             let handle = app.handle().clone();

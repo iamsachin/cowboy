@@ -105,7 +105,9 @@ CREATE TABLE IF NOT EXISTS settings (
     last_sync_success INTEGER,
     server_port INTEGER NOT NULL DEFAULT 8123,
     -- JSON list, read besides claude_code_path
-    more_log_folders TEXT NOT NULL DEFAULT '[]'
+    more_log_folders TEXT NOT NULL DEFAULT '[]',
+    -- The 5-hour limit in the menu bar: percent, bar or none
+    menu_bar_limit TEXT NOT NULL DEFAULT 'percent'
 );
 
 -- What the user marked. Kept apart from conversations so clearing the data keeps it:

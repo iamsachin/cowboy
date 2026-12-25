@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- A sheriff star in the menu bar, with a dot while Claude is working and how much of the 5-hour limit is used, as a percentage, a bar or not at all (Settings, under General)
+
+### Fixed
+
+- The selected option in Settings is easier to see in dark mode
+
 ## v4.1.0
 
 ### New

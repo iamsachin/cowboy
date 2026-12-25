@@ -30,6 +30,9 @@ pub type AppState = Arc<AppStateInner>;
 /// Fixed: the frontend and the CSP in tauri.conf.json use the same address.
 pub const PORT: u16 = 8123;
 
+/// The app's own window, and the dev server
+pub const ORIGINS: [&str; 3] = ["tauri://localhost", "http://localhost:5173", "http://127.0.0.1:5173"];
+
 /// Runs until the server stops. Fails straight away if the port is taken.
 pub async fn start(db: Connection) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await?;
@@ -45,11 +48,7 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
 
     // Allow requests from Tauri webview (tauri://localhost) and dev server
     let cors = CorsLayer::new()
-        .allow_origin([
-            "tauri://localhost".parse::<HeaderValue>().unwrap(),
-            "http://localhost:5173".parse::<HeaderValue>().unwrap(),
-            "http://127.0.0.1:5173".parse::<HeaderValue>().unwrap(),
-        ])
+        .allow_origin(ORIGINS.map(HeaderValue::from_static))
         .allow_methods(tower_http::cors::Any)
         .allow_headers(tower_http::cors::Any);
 

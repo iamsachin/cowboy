@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New
+
+- Memory files can be edited in Cowboy. It asks before replacing a change that Claude made in the meantime
+
 ### Fixed
 
 - A click on the Dock icon shows the window again after you closed it

@@ -61,6 +61,10 @@ const GROUPS = [
       { keys: ['E'], description: 'Open or close the selected turn' },
     ],
   },
+  {
+    name: 'In Memory',
+    items: [{ keys: ['⌘ S'], description: 'Save the file you are editing' }],
+  },
 ];
 
 function close() {

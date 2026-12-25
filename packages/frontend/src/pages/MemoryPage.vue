@@ -34,13 +34,14 @@
           <ul class="menu menu-sm w-full p-0 pb-2">
             <li v-for="f in p.files" :key="f.name">
               <button
-                class="grid-cols-[auto_minmax(0,1fr)]"
+                class="grid-cols-[auto_minmax(0,1fr)_auto]"
                 :class="{ 'menu-active': isSelected(p.path, f.name) }"
                 :aria-current="isSelected(p.path, f.name) ? 'true' : undefined"
                 @click="select(p.path, f.name)"
               >
                 <FileText class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span class="truncate min-w-0" :title="f.name">{{ f.name }}</span>
+                <span v-if="isUnsaved(p.path, f.name)" class="status status-warning" role="img" aria-label="Not saved yet" title="Not saved yet"></span>
               </button>
             </li>
           </ul>
@@ -48,15 +49,56 @@
       </nav>
 
       <!-- Selected file -->
-      <div v-if="current" :key="`${currentProject?.path}/${current.name}`" tabindex="0" role="region" :aria-label="current.name" class="flex-1 min-w-0 self-start max-h-full overflow-y-auto card bg-base-200">
-        <div class="card-body shrink-0 p-4 gap-3">
-          <div class="text-xs text-base-content/70 font-mono break-all">{{ currentProject?.path }}/{{ current.name }}</div>
+      <div
+        v-if="selected && (current || draft)"
+        :key="`${selected.project}/${selected.file}`"
+        ref="box"
+        tabindex="0"
+        role="region"
+        :aria-label="selected.file"
+        class="flex-1 min-w-0 max-h-full overflow-y-auto card bg-base-200"
+        :class="{ 'self-start': !draft }"
+        @keydown.meta.s.prevent="onSave"
+      >
+        <div class="card-body p-4 gap-3" :class="draft ? 'min-h-60' : 'shrink-0'">
+          <div class="flex items-center gap-2">
+            <div class="flex-1 min-w-0 text-xs text-base-content/70 font-mono break-all">{{ selected.project }}/{{ selected.file }}</div>
+            <template v-if="draft">
+              <button class="btn btn-ghost btn-sm" :disabled="saving" @click="onCancel">Cancel</button>
+              <button class="btn btn-primary btn-sm" :disabled="!canSave" title="Save (⌘S)" @click="onSave">Save</button>
+            </template>
+            <button v-else class="btn btn-ghost btn-sm" @click="onEdit"><Pencil class="w-4 h-4" aria-hidden="true" />Edit</button>
+          </div>
+
+          <template v-if="draft">
+            <div v-if="conflict" class="flex items-center gap-3 rounded-box bg-warning/15 px-3 py-2 text-sm" role="alert">
+              <TriangleAlert class="w-4 h-4 shrink-0 text-warning" aria-hidden="true" />
+              <template v-if="conflict === 'changed'">
+                <span class="flex-1"><strong class="font-semibold">This file was changed</strong> while you were editing.</span>
+                <span class="flex flex-wrap justify-end gap-1 shrink-0">
+                  <button class="btn btn-ghost btn-sm" @click="onCancel">Use new version</button>
+                  <button class="btn btn-sm" @click="keepMine">Keep mine</button>
+                </span>
+              </template>
+              <span v-else class="flex-1"><strong class="font-semibold">This file was deleted</strong> while you were editing. Copy your text if you still need it.</span>
+            </div>
+            <textarea
+              ref="field"
+              v-model="draft.text"
+              class="textarea rounded-box flex-1 w-full min-h-32 resize-none font-mono text-sm leading-relaxed"
+              :readonly="saving"
+              spellcheck="false"
+              :aria-label="`Text of ${selected.file}`"
+            ></textarea>
+          </template>
+          <template v-else>
           <div v-if="parsed.meta.length" class="flex flex-wrap gap-2">
             <span v-for="([k, v], i) in parsed.meta" :key="i" class="badge badge-ghost badge-sm gap-1 h-auto">
               <span class="text-base-content/70">{{ k }}</span>{{ v }}
             </span>
           </div>
           <div class="thinking-content memory-content" v-html="html" @click="onLinkClick"></div>
+          </template>
         </div>
       </div>
     </div>
@@ -64,17 +106,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch } from 'vue';
+import { ref, computed, nextTick, onBeforeUnmount, reactive, useTemplateRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { FileText, RefreshCw, Search } from '@lucide/vue';
+import { FileText, Pencil, RefreshCw, Search, TriangleAlert } from '@lucide/vue';
 import LoadError from '../components/LoadError.vue';
 import { useLiveFetch } from '../composables/useLiveFetch';
+import { useMemoryEditor } from '../composables/useMemoryEditor';
 import { renderMarkdown } from '../utils/render-markdown';
 import {
   type ProjectMemory, filterMemory, parseFrontmatter, linkWikilinks, resolveMemoryLink, projectLabel,
 } from '../utils/memory';
 
-const { data, loading, error, reload } = useLiveFetch<ProjectMemory[]>(() => '/api/memory');
+const { data, loading, error, reload, refresh } = useLiveFetch<ProjectMemory[]>(() => '/api/memory');
 
 const search = ref('');
 const shown = computed(() => filterMemory(data.value ?? [], search.value));
@@ -108,13 +151,37 @@ const html = computed(() => renderMarkdown(linkWikilinks(parsed.value.body), tru
 
 const isSelected = (project: string, file: string) => selected.value?.project === project && selected.value.file === file;
 
+const { draft, conflict, canSave, saving, isUnsaved, edit, discard, keepMine, dropUntouched, save } = useMemoryEditor(data, selected, refresh);
+const box = useTemplateRef<HTMLElement>('box');
+const field = useTemplateRef<HTMLTextAreaElement>('field');
+
+async function onEdit() {
+  edit();
+  await nextTick();
+  field.value?.setSelectionRange(0, 0); // begin at the top of the file
+  field.value?.focus();
+  field.value?.scrollTo(0, 0);
+}
+async function onCancel() {
+  discard();
+  await nextTick();
+  box.value?.focus(); // the button is gone
+}
+async function onSave() {
+  if (!(await save())) return;
+  await nextTick();
+  box.value?.focus();
+}
+onBeforeUnmount(dropUntouched);
+
 function select(project: string, file: string) {
+  dropUntouched();
   selected.value = { project, file };
   openProjects.add(project);
 }
 
 watch(data, (projects) => {
-  if (current.value) openProjects.add(currentProject.value!.path);
+  if (current.value || draft.value) openProjects.add(selected.value!.project);
   else if (projects?.[0]) select(projects[0].path, projects[0].files[0].name);
 });
 

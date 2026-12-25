@@ -21,10 +21,10 @@ function removeToast(id: number) {
   toasts.value = toasts.value.filter((t) => t.id !== id);
 }
 
-function success(title: string, detail: string) {
+function success(title: string, detail: string, action?: ToastAction) {
   const id = nextId++;
-  toasts.value.push({ id, title, detail, type: 'success' });
-  setTimeout(() => removeToast(id), 4000);
+  toasts.value.push({ id, title, detail, type: 'success', action });
+  setTimeout(() => removeToast(id), action ? 8000 : 4000); // time to decide
 }
 
 /** Stays until closed: an error the user missed is an error they can't act on. */

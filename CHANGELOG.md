@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## v4.2.0
 
 ### New
 
-- A sheriff star in the menu bar, with a dot while Claude is working and how much of the 5-hour limit is used, as a percentage, a bar or not at all (Settings, under General)
+- **Sheriff star**: A sheriff star in the menu bar. A dot shows while Claude is working, and the number next to it is how much of the 5-hour limit is used. In Settings, under General, you can choose a percentage, a bar or nothing.
 - The menu bar panel starts with your limits; the cost of today is no longer at the top
 - "Your day" in the panel counts the messages you sent instead of changed files, which missed every change made by a command
 

@@ -5,10 +5,11 @@
 ### New
 
 - A sheriff star in the menu bar, with a dot while Claude is working and how much of the 5-hour limit is used, as a percentage, a bar or not at all (Settings, under General)
+- The menu bar panel starts with your limits; the cost of today is no longer at the top
 
 ### Fixed
 
-- The selected option in Settings is easier to see in dark mode
+- Selected options in Settings, the current page number and the "Starred" filter are easier to see in dark mode
 
 ## v4.1.0
 

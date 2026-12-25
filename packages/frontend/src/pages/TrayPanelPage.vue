@@ -11,9 +11,8 @@
 
       <!-- View: Today -->
       <template v-if="!selectedId">
-        <div class="shrink-0 px-4 py-3.5 border-b border-base-300 flex items-center justify-between gap-3 text-[13px] text-base-content/70">
-          <span><span class="text-lg leading-tight font-bold text-base-content">{{ overview ? formatCost(overview.estimatedCost) : '--' }}</span> today</span>
-          <AccountMark v-if="views.length > 1" :id="current?.id" named />
+        <div v-if="views.length > 1" class="shrink-0 px-4 py-3 border-b border-base-300 text-[13px] text-base-content/70">
+          <AccountMark :id="current?.id" named />
         </div>
         <div class="min-h-0 overflow-y-auto divide-y divide-base-300">
           <LoadError v-if="todayError || error" class="px-3" what="today" @retry="retry" />

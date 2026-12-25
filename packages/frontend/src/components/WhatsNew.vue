@@ -2,7 +2,7 @@
   <div v-if="onlyFixes" class="flex gap-3 py-3">
     <span class="grid place-items-center w-8 h-8 shrink-0 rounded-full bg-success/15 text-success"><Check class="w-4 h-4" aria-hidden="true" /></span>
     <div>
-      <h2 class="font-medium">Cowboy {{ latest.version }} has fixes only</h2>
+      <h2 class="font-medium">{{ unreleased ? 'The next version' : `Cowboy ${latest.version}` }} has fixes only</h2>
       <ul class="mt-1 pl-4 list-disc space-y-1 text-[13px]"><li v-for="item in latest.fixed" :key="item">{{ item }}</li></ul>
     </div>
   </div>

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A click on the Dock icon shows the window again after you closed it
+- Checking for updates no longer hangs for over a minute when one of GitHub's servers doesn't answer
+
 ## v4.0.0
 
 Cowboy reads the logs still on your Mac again once after this update.

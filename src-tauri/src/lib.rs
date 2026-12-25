@@ -9,6 +9,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 static TRAY_PANEL_PINNED: AtomicBool = AtomicBool::new(false);
 
@@ -30,6 +31,14 @@ fn fit_tray_panel(app: tauri::AppHandle, height: f64) {
     }
 }
 
+fn bring_forward(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// Brings the main window forward, on `path` if one is given. Done here because the menu bar panel
 /// has no permission to control other windows.
 #[tauri::command]
@@ -37,11 +46,7 @@ fn show_main_window(app: tauri::AppHandle, path: Option<String>) {
     if let Some(panel) = app.get_webview_window("tray-panel") {
         let _ = panel.hide();
     }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    bring_forward(&app);
     if let Some(path) = path {
         let _ = app.emit_to("main", "navigate", path);
     }
@@ -68,7 +73,13 @@ fn open_release_page() -> Result<(), String> {
 }
 
 async fn find_update(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    // GitHub has several addresses and one may not answer. The connect limit is shared between
+    // them, so the next one gets its turn after 3 seconds instead of macOS's 75.
+    let updater = app
+        .updater_builder()
+        .configure_client(|c| c.connect_timeout(Duration::from_secs(12)).read_timeout(Duration::from_secs(30)))
+        .build()
+        .map_err(|e| e.to_string())?;
     updater.check().await.map_err(|e| e.to_string())
 }
 
@@ -266,6 +277,13 @@ pub fn run() {
                 _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Closing the window only hides it, so a click on the Dock icon has to show it again
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                bring_forward(_app);
+            }
+        });
 }

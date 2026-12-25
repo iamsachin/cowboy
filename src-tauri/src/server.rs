@@ -11,9 +11,11 @@ use crate::analytics;
 use crate::today;
 use crate::context;
 use crate::conversations;
+use crate::file_changes;
 use crate::ingestion;
 use crate::limits;
 use crate::memory;
+use crate::rereads;
 use crate::settings;
 use crate::ingestion::SharedStatus;
 use crate::watcher::{self, FileWatcherHandle};
@@ -57,6 +59,8 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
         .route("/api/health", get(health))
         .merge(conversations::routes())
         .merge(analytics::routes())
+        .merge(rereads::routes())
+        .merge(file_changes::routes())
         .merge(today::routes())
         .merge(limits::routes())
         .merge(settings::routes())

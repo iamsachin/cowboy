@@ -7,8 +7,8 @@
         <input
           v-model="searchQuery"
           type="search"
-          placeholder="Search titles and messages"
-          aria-label="Search titles and messages"
+          placeholder="Search titles, messages and changed files"
+          aria-label="Search titles, messages and changed files"
           @keydown.enter="submitSearch"
         />
         <span v-if="loading && searchQuery" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
@@ -91,6 +91,7 @@ const {
   project,
   kind,
   starredOnly,
+  file,
   searchQuery,
   search,
   expandedRows,
@@ -116,6 +117,7 @@ const projectOptions = computed(() => {
 });
 
 const chips = computed(() => [
+  ...(file.value ? [{ label: `Changed ${file.value.split('/').pop()}, any date`, clear: () => { file.value = ''; } }] : []),
   ...(search.value ? [{ label: `“${search.value}”`, clear: () => { searchQuery.value = ''; } }] : []),
   ...(project.value ? [{ label: project.value, clear: () => { project.value = ''; } }] : []),
   ...(kind.value !== 'primary' ? [{ label: KINDS[kind.value], clear: () => { kind.value = 'primary'; } }] : []),

@@ -6,6 +6,8 @@
 
 - Memory shows what Claude reads at the start of a conversation in a project: CLAUDE.md files, rules, memory and skills, with their size
 - See how often each skill is used, and which hooks and MCP servers are active
+- Conversations show why a turn was expensive, for example a long break after which Claude had to read everything again. Analytics adds up what such breaks cost
+- Search finds the conversations that changed a file, and "Files changed" links to them
 - Memory and CLAUDE.md files can be edited in Cowboy. It asks before replacing a change that Claude made in the meantime
 
 ### Fixed

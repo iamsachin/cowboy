@@ -96,6 +96,7 @@
           :tokenUsageByMessage="data.tokenUsageByMessage"
           :compactionEvents="data.compactionEvents ?? []"
           :subagentCosts="data.subagentCosts"
+          :rereads="data.rereads"
           :conversationId="id"
           :newGroupKeys="newGroupKeys"
           :scrollContainerRef="scrollContainer"

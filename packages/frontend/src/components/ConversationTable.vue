@@ -78,6 +78,17 @@
                   class="text-xs text-base-content/70 truncate mt-0.5"
                   v-html="sanitizeSnippet(row.snippet as string)"
                 ></div>
+                <template v-if="'files' in row">
+                  <div v-for="f in (row.files as FileChange[]).slice(0, 2)" :key="f.path" class="flex items-center gap-1 text-xs mt-0.5" :title="`Changed ${f.path}`">
+                    <Pencil class="w-3 h-3 shrink-0 text-base-content/70" aria-label="Changed" />
+                    <span class="truncate font-medium">{{ f.path.split('/').pop() }}</span>
+                    <span class="shrink-0 text-base-content/70">{{ f.edits }} edit{{ f.edits === 1 ? '' : 's' }}</span>
+                    <span class="shrink-0 tabular-nums"><span class="text-success">+{{ f.added }}</span> <span class="text-error">−{{ f.removed }}</span></span>
+                    <!-- Only gets the room that is left -->
+                    <span class="flex-1 min-w-0 truncate text-base-content/70">{{ shortFolder(f.path, row.project) }}</span>
+                  </div>
+                  <div v-if="(row.files as FileChange[]).length > 2" class="text-xs text-base-content/70 mt-0.5">and {{ (row.files as FileChange[]).length - 2 }} more</div>
+                </template>
                 <button
                   v-if="row.children?.length"
                   class="flex items-center gap-1 min-h-6 text-xs text-base-content/70 hover:underline"
@@ -143,7 +154,7 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import DOMPurify from 'dompurify';
-import { ChevronRight, Scissors, Bot as BotIcon } from '@lucide/vue';
+import { ChevronRight, Pencil, Scissors, Bot as BotIcon } from '@lucide/vue';
 import AccountMark from './AccountMark.vue';
 import AgentBadge from './AgentBadge.vue';
 import LoadError from './LoadError.vue';
@@ -154,7 +165,8 @@ import { useAccounts } from '../composables/useAccounts';
 import { formatDay } from '../utils/dates';
 import { formatCost, formatTokenCount } from '../utils/format-tokens';
 import { cleanTitle } from '../utils/content-sanitizer';
-import type { ConversationRow } from '../types';
+import { shortFolder } from '../utils/turn-helpers';
+import type { ConversationRow, FileChange } from '../types';
 import type { BrowserResponse } from '../composables/useConversationBrowser';
 
 const props = defineProps<{

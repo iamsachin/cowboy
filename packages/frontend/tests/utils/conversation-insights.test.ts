@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { groupTurns } from '../../src/composables/useGroupedTurns';
-import type { ConversationRow, MessageRow, MessageTokenUsage, ToolCallRow, ToolStatsRow } from '../../src/types';
+import type { ConversationRow, MessageRow, MessageTokenUsage, Reread, ToolCallRow, ToolStatsRow } from '../../src/types';
 import { conversationsCsv } from '../../src/utils/csv';
 import { filterMemory } from '../../src/utils/memory';
 import { groupTools } from '../../src/utils/tool-groups';
-import { changedFiles, costliestTurns, editStats, isFailedCall, toolTarget, workingTime } from '../../src/utils/turn-helpers';
+import { breakLength, breakLines, changedFiles, costliestTurns, editStats, isFailedCall, toolTarget, workingTime } from '../../src/utils/turn-helpers';
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
 const msg = (id: string, role: string, minute: number, content: string | null = 'x') =>
@@ -70,6 +70,33 @@ describe('files and costs of a conversation', () => {
   it('puts the most expensive turn first and leaves out free ones', () => {
     const usage = { a1: { cost: 0 }, a2: { cost: 3 } } as unknown as Record<string, MessageTokenUsage>;
     expect(costliestTurns(turns, usage).map((t) => [t.key, t.cost])).toEqual([['a2', 3]]);
+  });
+});
+
+describe('breaks', () => {
+  const reread = (messageId: string, previous: number, o: Partial<Reread> = {}): Reread =>
+    ({ messageId, at: at(200), previousAt: at(previous), reason: 'break', gapMinutes: 130, cacheMinutes: 60, tokens: 310_000, cost: 2.48, cachedCost: 0.12, ...o });
+  const turns = groupTurns([
+    msg('u1', 'user', 0), msg('a1', 'assistant', 1), msg('a2', 'assistant', 5),
+    msg('u2', 'user', 140), msg('a3', 'assistant', 141), msg('a4', 'assistant', 300),
+  ], []);
+
+  it('puts the line above the message that ended the break', () => {
+    const lines = breakLines(turns, [reread('a3', 5), reread('a4', 141), reread('a2', 1, { reason: 'unknown' }), reread('gone', 5)]);
+    expect([...lines].map(([key, l]) => [key, l.map((x) => x.during)])).toEqual([['u2', [false]], ['a3', [true]]]);
+  });
+
+  it('says why a turn was expensive', () => {
+    const usage = (cost: number, outputCost = 0) => ({ inputTokens: 0, outputTokens: 21_000, cacheReadTokens: 80_000, cacheCreationTokens: 0, cost, outputCost }) as MessageTokenUsage;
+    const why = (u: Record<string, MessageTokenUsage>, ...r: Reread[]) => costliestTurns(turns, u, r)[0].reason;
+    expect(why({ a3: usage(4) }, reread('a3', 5))).toBe('After a break of 2 h 10 min. $2.36 of it for reading 310k tokens again');
+    expect(why({ a3: usage(4) }, reread('a3', 5, { reason: 'unknown' }))).toContain('No visible reason');
+    expect(why({ a3: usage(40, 30) }, reread('a3', 5))).toBe('Long output: 21k tokens'); // the break was a small part
+    expect(why({ a3: usage(4), a4: usage(4) })).toBe('Long conversation: about 80k tokens read in each of 2 steps');
+  });
+
+  it('writes the length of a break', () => {
+    expect([12, 120, 130, 5000].map(breakLength)).toEqual(['12 min', '2 h', '2 h 10 min', '3 days']);
   });
 });
 

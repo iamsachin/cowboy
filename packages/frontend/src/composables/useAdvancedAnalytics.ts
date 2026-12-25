@@ -26,6 +26,7 @@ export function useAdvancedAnalytics() {
     toolStats: useLiveFetch<ToolStatsRow[]>(() => `/api/analytics/tool-stats?${query.value}`),
     projectStats: useLiveFetch<ProjectStatsRow[]>(() => `/api/analytics/project-stats?${query.value}`),
     projectCosts: useLiveFetch<ProjectCostPoint[]>(() => `/api/analytics/project-costs?${query.value}&granularity=${granularity.value}`),
+    breaks: useLiveFetch<{ count: number; extra: number }>(() => `/api/analytics/breaks?${query.value}`),
     hours: useLiveFetch<HourCount[]>(() => `/api/analytics/hours?${query.value}`),
     heatmap: useLiveFetch<HeatmapDay[]>(() => {
       const from = localDay(addDays(new Date(`${today.value}T00:00:00`), -HEATMAP_WEEKS * 7));

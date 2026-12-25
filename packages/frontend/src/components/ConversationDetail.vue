@@ -64,6 +64,7 @@
         class="turn"
         :class="{ 'turn-new': newGroupKeys.has(turnKey(turn)) }"
       >
+        <BreakDivider v-for="line in breaks.get(turnKey(turn))" :key="line.at" :line="line" />
         <ChatMessage
           v-if="turn.type === 'user' || turn.type === 'slash-command'"
           :message="turn.message"
@@ -133,14 +134,15 @@
 <script setup lang="ts">
 import { computed, provide, ref, watch, nextTick, onUnmounted } from 'vue';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Ellipsis, Search, Undo2 } from '@lucide/vue';
-import type { MessageRow, ToolCallRow, MessageTokenUsage, CompactionEvent } from '../types';
+import type { MessageRow, ToolCallRow, MessageTokenUsage, CompactionEvent, Reread } from '../types';
 import { groupTurns, turnKey, type GroupedTurn } from '../composables/useGroupedTurns';
 import { useCollapseState } from '../composables/useCollapseState';
 import { useConversationSearch } from '../composables/useConversationSearch';
 import { provideOpenItems, showAllKey } from '../composables/useOpenItem';
 import { SUBAGENT_COSTS } from '../composables/subagentCosts';
-import { allToolCalls, expensiveStep, getLastTextContent, isFailedCall } from '../utils/turn-helpers';
+import { allToolCalls, breakLines, expensiveStep, getLastTextContent, isFailedCall } from '../utils/turn-helpers';
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts';
+import BreakDivider from './BreakDivider.vue';
 import ChatMessage from './ChatMessage.vue';
 import AssistantGroupCard from './AssistantGroupCard.vue';
 import SystemMessageIndicator from './SystemMessageIndicator.vue';
@@ -156,6 +158,7 @@ const props = defineProps<{
   tokenUsageByMessage?: Record<string, MessageTokenUsage>;
   compactionEvents?: CompactionEvent[];
   subagentCosts?: Record<string, number>;
+  rereads?: Reread[];
   conversationId: string;
   newGroupKeys: Set<string>;
   scrollContainerRef: HTMLElement | null;
@@ -178,6 +181,8 @@ const activeToolCalls = computed(() => {
 });
 
 const turns = computed(() => groupTurns(sortedMessages.value, activeToolCalls.value, props.compactionEvents));
+
+const breaks = computed(() => breakLines(turns.value, props.rereads ?? []));
 
 // --- Filter ---
 type Filter = 'all' | 'mine' | 'answers' | 'failures';

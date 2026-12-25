@@ -9,6 +9,7 @@ use tokio_rusqlite::rusqlite::params;
 
 use crate::accounts::of_account;
 use crate::error::AppError;
+use crate::file_changes::{self, FileMatch};
 use crate::extractors::local_day_bounds;
 use crate::pricing::{self, CostResult};
 use crate::server::AppState;
@@ -39,6 +40,8 @@ pub struct ConversationListParams {
     pub account: Option<String>,
     pub project: Option<String>,
     pub search: Option<String>,
+    /// Only conversations that changed this file
+    pub file: Option<String>,
     /// Filter by parent_conversation_id link.
     /// `Some("primary")` or `None` (default): only top-level conversations (back-compat).
     /// `Some("subagent")`: only sub-agent conversations.
@@ -132,6 +135,8 @@ pub struct SearchConversationRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<ChildConversationRow>>,
     pub snippet: Option<String>,
+    /// Files that fit the search, the most changed ones first
+    pub files: Vec<crate::file_changes::ChangedFile>,
 }
 
 #[derive(Serialize)]
@@ -157,6 +162,7 @@ pub struct ConversationDetailResponse {
     pub compaction_events: Vec<CompactionEvent>,
     /// Cost of each linked sub-agent, by its conversation id
     pub subagent_costs: HashMap<String, f64>,
+    pub rereads: Vec<crate::rereads::Reread>,
 }
 
 #[derive(Serialize)]
@@ -223,6 +229,8 @@ pub struct MessageTokenUsage {
     pub cache_read_tokens: i64,
     pub cache_creation_tokens: i64,
     pub cost: Option<f64>,
+    /// The part of `cost` for what Claude wrote
+    pub output_cost: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -287,6 +295,8 @@ async fn conversation_list(
     let account = params.account;
     let project = params.project;
     let search = params.search;
+    // Files by an exact path, or by the search text
+    let wanted_file = params.file.map(FileMatch::Path).or_else(|| search.clone().map(FileMatch::Search));
     let kind = params.kind;
     let starred_only = params.starred.unwrap_or(false);
 
@@ -303,6 +313,7 @@ async fn conversation_list(
     let sort_c = sort.clone();
     let order_c = order.clone();
     let kind_c = kind.clone();
+    let wanted_file_c = wanted_file.clone();
 
     // Main query: conversation rows + total count + per-model tokens
     let (rows, total, per_model_tokens) = state
@@ -349,13 +360,20 @@ async fn conversation_list(
                       OR c.id IN (SELECT DISTINCT conversation_id FROM messages WHERE content LIKE ?) \
                       OR c.id IN (SELECT DISTINCT tc.conversation_id FROM tool_calls tc \
                                   JOIN subagent_fts s ON s.tool_call_id = tc.id \
-                                  WHERE s.content MATCH ?))"
+                                  WHERE s.content MATCH ?) \
+                      OR c.id IN ({}))",
+                    file_changes::conversations(&FileMatch::Search(String::new()))
                 ));
                 bind_values.push(Box::new(pattern.clone()));
                 bind_values.push(Box::new(pattern.clone()));
                 bind_values.push(Box::new(pattern.clone()));
                 bind_values.push(Box::new(pattern));
                 bind_values.push(Box::new(fts_query));
+                bind_values.push(Box::new(search_val.clone()));
+            }
+            if let Some(ref file @ FileMatch::Path(ref path)) = wanted_file_c {
+                conditions.push(format!("c.id IN ({})", file_changes::conversations(file)));
+                bind_values.push(Box::new(path.clone()));
             }
 
             // Filter by kind: primary (default, back-compat) / subagent / all.
@@ -718,18 +736,20 @@ async fn conversation_list(
         }
     };
 
-    // For search mode, we need snippets
-    let has_search = search.is_some();
-
-    if has_search {
-        let search_term = search.clone().unwrap();
+    // Each result shows where the search text or the file was found
+    if let Some(wanted_file) = wanted_file {
+        let search_term = search.unwrap_or_default();
         let search_term_c = search_term.clone();
 
         // Fetch snippets for all conversation IDs
         let conv_ids_for_snippets: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
-        let snippets = if !conv_ids_for_snippets.is_empty() {
+        let (snippets, mut files) = if !conv_ids_for_snippets.is_empty() {
             state.db.call(move |conn| {
+                let files = file_changes::changed_in(conn, &wanted_file, &conv_ids_for_snippets)?;
                 let mut snippet_map: HashMap<String, Option<String>> = HashMap::new();
+                if search_term_c.is_empty() {
+                    return Ok((snippet_map, files));
+                }
                 for cid in &conv_ids_for_snippets {
                     let result: Option<String> = conn
                         .query_row(
@@ -741,11 +761,11 @@ async fn conversation_list(
                     let snippet = result.and_then(|content| extract_snippet(&content, &search_term_c, 100));
                     snippet_map.insert(cid.clone(), snippet);
                 }
-                Ok(snippet_map)
+                Ok((snippet_map, files))
             })
             .await?
         } else {
-            HashMap::new()
+            Default::default()
         };
 
         let mut search_rows: Vec<SearchConversationRow> = rows
@@ -785,6 +805,7 @@ async fn conversation_list(
                     parent_title: base.parent_title,
                     children: base.children,
                     snippet,
+                    files: files.remove(&raw.id).unwrap_or_default(),
                 }
             })
             .collect();
@@ -1154,6 +1175,7 @@ async fn conversation_detail(
                         cache_read_tokens: cr,
                         cache_creation_tokens: cc,
                         cost: cost_result.map(|c| c.cost),
+                        output_cost: pricing::calculate_cost(&model, 0, out, 0, 0, 0).map(|c| c.cost),
                     },
                 );
             }
@@ -1189,6 +1211,8 @@ async fn conversation_detail(
                     *subagent_costs.entry(r.get(0)?).or_default() += c.cost;
                 }
             }
+
+            let rereads = crate::rereads::find(conn, "?1", &[&c_id])?;
 
             let starred: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM starred_conversations WHERE conversation_id = ?)",
@@ -1240,6 +1264,7 @@ async fn conversation_detail(
                     savings: if has_cost { Some(total_savings) } else { None },
                 },
                 token_usage_by_message,
+                rereads,
                 compaction_events,
                 subagent_costs,
             };

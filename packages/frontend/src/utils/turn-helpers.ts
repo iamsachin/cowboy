@@ -1,8 +1,8 @@
 import { stripXmlTags } from './content-sanitizer';
 import { computeLineDiff } from './lcs-diff';
-import { formatTokenCount } from './format-tokens';
+import { formatCost, formatTokenCount } from './format-tokens';
 import { turnKey, type AssistantTurn, type AssistantGroup, type GroupedTurn, type Turn } from '../composables/useGroupedTurns';
-import type { MessageRow, MessageTokenUsage, ToolCallRow } from '../types';
+import type { MessageRow, MessageTokenUsage, Reread, ToolCallRow } from '../types';
 
 /**
  * Extract a short preview snippet from an assistant turn for collapsed header display.
@@ -303,22 +303,94 @@ export function allToolCalls(turns: GroupedTurn[]): { key: string; toolCall: Too
   );
 }
 
-/** The most expensive turns, highest first. */
+/** "40 min", "2 h 10 min" or "3 days" */
+export function breakLength(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes >= 48 * 60) return `${Math.floor(minutes / (24 * 60))} days`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ''}`;
+}
+
+/** What reading again cost on top; null for a model without a known price. */
+export const extraCost = (r: Reread): number | null => (r.cost === null || r.cachedCost === null ? null : r.cost - r.cachedCost);
+
+export interface BreakLine extends Reread {
+  /** The break was in the middle of an answer, for example while a question waited */
+  during: boolean;
+}
+
+/** Breaks that made Claude read everything again, by the key of the turn that follows the break. */
+export function breakLines(turns: GroupedTurn[], rereads: Reread[]): Map<string, BreakLine[]> {
+  const groupOf = new Map(turns.flatMap((t, i) => (t.type === 'assistant-group' ? t.turns.map((m) => [m.message.id, i] as const) : [])));
+  const lines = new Map<string, BreakLine[]>();
+  for (const r of rereads) {
+    let at = r.reason === 'break' && r.messageId ? groupOf.get(r.messageId) : undefined;
+    if (at === undefined) continue;
+    const before = Date.parse(r.previousAt);
+    const during = startOf(turns[at]) <= before;
+    // The message that ended the break belongs below the line
+    while (!during && at > 0 && turns[at - 1].type !== 'assistant-group' && startOf(turns[at - 1]) > before) at--;
+    const key = turnKey(turns[at]);
+    lines.set(key, [...(lines.get(key) ?? []), { ...r, during }]);
+  }
+  return lines;
+}
+
+function startOf(turn: GroupedTurn): number {
+  switch (turn.type) {
+    case 'assistant-group': return Date.parse(turn.firstTimestamp);
+    case 'system-group': return Date.parse(turn.messages[0].createdAt);
+    case 'compaction': return Date.parse(turn.timestamp);
+    default: return Date.parse(turn.message.createdAt);
+  }
+}
+
+/** Why a turn cost what it did, in one line. */
+function turnReason(group: AssistantGroup, usage: Record<string, MessageTokenUsage>, rereads: Reread[]): string {
+  const steps = group.turns.map((t) => usage[t.message.id]).filter((u) => u !== undefined);
+  const sum = (of: (u: MessageTokenUsage) => number) => steps.reduce((n, u) => n + of(u), 0);
+  const cost = sum((u) => u.cost ?? 0);
+
+  const extra = rereads.reduce((n, r) => n + (extraCost(r) ?? 0), 0);
+  if (rereads.length > 0 && extra >= cost / 4) {
+    const again = `${formatTokenCount(rereads.reduce((n, r) => n + r.tokens, 0))} tokens again`;
+    const breaks = rereads.filter((r) => r.reason === 'break');
+    if (breaks.length > 0) {
+      const longest = breakLength(Math.max(...breaks.map((r) => r.gapMinutes)));
+      return `After ${breaks.length === 1 ? `a break of ${longest}` : `${breaks.length} breaks of up to ${longest}`}. ${formatCost(extra)} of it for reading ${again}`;
+    }
+    if (rereads.some((r) => r.reason === 'model')) return `Another model. ${formatCost(extra)} of it for reading ${again}`;
+    return `${formatCost(extra)} of it for reading ${again}. No visible reason; a change of settings or tools can do this`;
+  }
+  if (sum((u) => u.outputCost ?? 0) >= cost / 2) return `Long output: ${formatTokenCount(sum((u) => u.outputTokens))} tokens`;
+  if (steps.length >= 10) return `Long work: ${steps.length} steps`;
+  const context = sum((u) => u.inputTokens + u.cacheReadTokens + u.cacheCreationTokens) / steps.length;
+  return `Long conversation: about ${formatTokenCount(context)} tokens read in ${steps.length === 1 ? 'one step' : `each of ${steps.length} steps`}`;
+}
+
+/** The most expensive turns, highest first, with the reason. */
 export function costliestTurns(
   turns: GroupedTurn[],
   usage: Record<string, MessageTokenUsage>,
+  rereads: Reread[] = [],
   count = 5,
-): { key: string; label: string; cost: number }[] {
+): { key: string; label: string; cost: number; reason: string }[] {
+  const reasonOf = (group: AssistantGroup) => {
+    const ids = new Set(group.turns.map((t) => t.message.id));
+    return turnReason(group, usage, rereads.filter((r) => r.messageId && ids.has(r.messageId)));
+  };
   return turns
     .filter((t): t is AssistantGroup => t.type === 'assistant-group')
     .map((t) => ({
+      group: t,
       key: turnKey(t),
       label: answerStart(t),
       cost: t.turns.reduce((sum, turn) => sum + (usage[turn.message.id]?.cost ?? 0), 0),
     }))
     .filter((t) => t.cost > 0)
     .sort((a, b) => b.cost - a.cost)
-    .slice(0, count);
+    .slice(0, count)
+    .map(({ group, ...turn }) => ({ ...turn, reason: reasonOf(group) }));
 }
 
 const LONGEST_STEP_MS = 15 * 60_000;

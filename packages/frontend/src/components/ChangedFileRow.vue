@@ -1,20 +1,30 @@
 <template>
   <div>
-    <button
-      class="w-full flex items-center gap-2 min-h-7 px-2 rounded text-left text-xs cursor-pointer hover:bg-base-300"
-      :title="file.path"
-      :aria-expanded="open"
-      @click="open = !open"
-    >
-      <ChevronRight class="w-3 h-3 shrink-0 transition-transform" :class="{ 'rotate-90': open }" aria-hidden="true" />
-      <span class="font-medium truncate shrink-0 max-w-[60%]">{{ name }}</span>
-      <span class="truncate flex-1 text-base-content/70">{{ folder }}</span>
-      <span v-if="file.edits.length > 1" class="shrink-0 text-base-content/70">{{ file.edits.length }} edits</span>
-      <span class="shrink-0 tabular-nums">
-        <span class="text-success">+{{ added }}</span>
-        <span class="text-error ml-1">−{{ removed }}</span>
-      </span>
-    </button>
+    <div class="flex items-center gap-1">
+      <button
+        class="flex-1 min-w-0 flex items-center gap-2 min-h-7 px-2 rounded text-left text-xs cursor-pointer hover:bg-base-300"
+        :title="file.path"
+        :aria-expanded="open"
+        @click="open = !open"
+      >
+        <ChevronRight class="w-3 h-3 shrink-0 transition-transform" :class="{ 'rotate-90': open }" aria-hidden="true" />
+        <span class="font-medium truncate shrink-0 max-w-[60%]">{{ name }}</span>
+        <span class="truncate flex-1 text-base-content/70">{{ folder }}</span>
+        <span v-if="file.edits.length > 1" class="shrink-0 text-base-content/70">{{ file.edits.length }} edits</span>
+        <span class="shrink-0 tabular-nums">
+          <span class="text-success">+{{ added }}</span>
+          <span class="text-error ml-1">−{{ removed }}</span>
+        </span>
+      </button>
+      <router-link
+        v-if="others"
+        to="/conversations"
+        class="btn btn-ghost btn-xs shrink-0"
+        :title="`${others} other conversation${others === 1 ? '' : 's'} changed this file`"
+        :aria-label="`${others} other conversation${others === 1 ? '' : 's'} changed ${name}`"
+        @click="filterByFile(file.path)"
+      >Also in {{ others }}</router-link>
+    </div>
     <ol v-if="open" class="ml-5 mb-1">
       <li v-for="(edit, i) in file.edits" :key="edit.toolCall.id">
         <div class="flex items-center gap-2 text-xs">
@@ -45,6 +55,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { ChevronRight } from '@lucide/vue';
+import { filterByFile } from '../composables/useConversationBrowser';
 import type { ToolCallRow } from '../types';
 import { formatTime } from '../utils/content-parser';
 import { editStats, shortFolder, type ChangedFile } from '../utils/turn-helpers';
@@ -52,7 +63,12 @@ import CodeViewer from './tool-viewers/CodeViewer.vue';
 import DiffViewer from './tool-viewers/DiffViewer.vue';
 import JsonFallbackViewer from './tool-viewers/JsonFallbackViewer.vue';
 
-const props = defineProps<{ file: ChangedFile; project: string | null }>();
+const props = defineProps<{
+  file: ChangedFile;
+  project: string | null;
+  /** How many other conversations changed it */
+  others?: number;
+}>();
 
 defineEmits<{
   goTo: [turnKey: string, toolCallId: string];

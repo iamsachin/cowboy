@@ -162,6 +162,20 @@ describe('useConversationBrowser', () => {
     expect(listCalls()[0]).toContain('starred=true');
   });
 
+  it('shows the conversations that changed a file, whatever their date', async () => {
+    const { result } = await createComposable();
+    result.project.value = 'demo';
+    const { filterByFile } = await import('../../src/composables/useConversationBrowser');
+    filterByFile('/code/shop/src/cart.ts');
+    await vi.runAllTimersAsync();
+    expect(listCalls().at(-1)).toContain('from=2020-01-01');
+    expect(listCalls().at(-1)).toContain('file=%2Fcode%2Fshop%2Fsrc%2Fcart.ts');
+    expect(listCalls().at(-1)).not.toContain('project=');
+    result.clearFilters();
+    expect(result.file.value).toBe('');
+    await vi.runAllTimersAsync(); // the list loads again
+  });
+
   it('reports a failed load, but not a failed live update', async () => {
     const { result } = await createComposable();
     fetchSpy.mockResolvedValue({ ok: false, status: 500 });

@@ -166,6 +166,24 @@ export interface MessageTokenUsage {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   cost: number | null;
+  /** The part of `cost` for what Claude wrote. */
+  outputCost: number | null;
+}
+
+/** A request for which Claude had to read a large part of the conversation again at the full price. */
+export interface Reread {
+  messageId: string | null;
+  at: string;
+  /** When the request before was made. */
+  previousAt: string;
+  reason: 'break' | 'model' | 'unknown';
+  gapMinutes: number;
+  /** How long the conversation stayed ready: 5 or 60 minutes. */
+  cacheMinutes: number;
+  tokens: number;
+  cost: number | null;
+  /** What the same tokens cost when they are still ready. */
+  cachedCost: number | null;
 }
 
 export interface CompactionEvent {
@@ -206,6 +224,7 @@ export interface ConversationDetailResponse {
   compactionEvents?: CompactionEvent[];
   /** Cost of each sub-agent this conversation started, by its conversation id. */
   subagentCosts?: Record<string, number>;
+  rereads?: Reread[];
 }
 
 export interface ModelDistributionEntry {
@@ -214,8 +233,17 @@ export interface ModelDistributionEntry {
   totalTokens: number;
 }
 
+/** What a conversation, with its sub-agents, changed in one file. */
+export interface FileChange {
+  path: string;
+  edits: number;
+  added: number;
+  removed: number;
+}
+
 export interface SearchConversationRow extends ConversationRow {
   snippet: string | null;
+  files: FileChange[];
 }
 
 export interface SearchConversationListResponse {

@@ -18,6 +18,8 @@ const agent = ref('');
 const project = ref('');
 const kind = ref<ConversationKind>('primary');
 const starredOnly = ref(false);
+/** Path of a file: only conversations that changed it. */
+const file = ref('');
 /** What is typed; `search` is what has been searched for. */
 const searchQuery = ref('');
 const search = ref('');
@@ -34,6 +36,7 @@ function clearFilters(): void {
   project.value = '';
   kind.value = 'primary';
   starredOnly.value = false;
+  file.value = '';
   searchQuery.value = '';
   search.value = '';
 }
@@ -42,6 +45,12 @@ function clearFilters(): void {
 export function filterByProject(name: string): void {
   clearFilters();
   project.value = name;
+}
+
+/** Opens the Conversations page on those that changed one file; the caller navigates. */
+export function filterByFile(path: string): void {
+  clearFilters();
+  file.value = path;
 }
 
 export function useConversationBrowser() {
@@ -60,12 +69,13 @@ export function useConversationBrowser() {
     if (search.value) params.set('search', search.value);
     if (kind.value !== 'primary') params.set('kind', kind.value);
     if (starredOnly.value) params.set('starred', 'true');
-    // Starred conversations are kept to be found again, whatever their date
-    return withAccount(`/api/analytics/conversations?${starredOnly.value ? 'from=2020-01-01' : range.value}&${params}`);
+    if (file.value) params.set('file', file.value);
+    // Starred conversations and the history of a file are for finding old ones, whatever their date
+    return withAccount(`/api/analytics/conversations?${starredOnly.value || file.value ? 'from=2020-01-01' : range.value}&${params}`);
   });
 
   // Any change of what is listed starts at page 1. sync: the URL changes once, not twice.
-  watch([range, sortField, sortOrder, agent, project, kind, starredOnly, search], () => { page.value = 1; }, { flush: 'sync' });
+  watch([range, sortField, sortOrder, agent, project, kind, starredOnly, file, search], () => { page.value = 1; }, { flush: 'sync' });
 
   const { loading, error, reload } = useLiveFetch<BrowserResponse>(() => url.value, data);
   const { data: filterOptions } = useLiveFetch<{ projects: string[]; agents: string[] }>(() => `/api/analytics/filters?${range.value}`);
@@ -121,6 +131,7 @@ export function useConversationBrowser() {
     project,
     kind,
     starredOnly,
+    file,
     searchQuery,
     search,
     expandedRows,

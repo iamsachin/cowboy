@@ -76,6 +76,14 @@
             <KpiCard title="Most used tool" :value="topTool.name" :full-value="topTool.name" :description="plural(topTool.total, 'call')" :icon="Wrench" />
             <KpiCard title="Failed calls" :value="failed.share" :description="`${failed.count.toLocaleString('en-US')} of ${failed.total.toLocaleString('en-US')}`" :icon="Wrench" />
           </template>
+          <KpiCard
+            v-if="breaks.data.value"
+            class="col-span-2"
+            title="Extra cost of long breaks"
+            :value="formatCost(breaks.data.value.extra)"
+            :description="breaks.data.value.count ? `${plural(breaks.data.value.count, 'time')}, Claude had to read a large conversation again` : 'Claude never had to read a large conversation again'"
+            :icon="Hourglass"
+          />
         </div>
       </div>
     </div>
@@ -84,7 +92,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { CalendarDays, Download, Wrench } from '@lucide/vue';
+import { CalendarDays, Download, Hourglass, Wrench } from '@lucide/vue';
 import DateRangeFilter from '../components/DateRangeFilter.vue';
 import ActivityHeatmap from '../components/ActivityHeatmap.vue';
 import HourGrid from '../components/HourGrid.vue';
@@ -105,10 +113,11 @@ import { API_BASE } from '../utils/api-base';
 import { downloadFile } from '../utils/conversation-exporter';
 import { conversationsCsv } from '../utils/csv';
 import { formatDay, relativeDate } from '../utils/dates';
+import { formatCost } from '../utils/format-tokens';
 import { groupProjectCosts } from '../utils/project-costs';
 import { groupTools } from '../utils/tool-groups';
 
-const { toolStats, heatmap, hours, projectStats, projectCosts, granularity, selectedAgent, query } = useAdvancedAnalytics();
+const { breaks, toolStats, heatmap, hours, projectStats, projectCosts, granularity, selectedAgent, query } = useAdvancedAnalytics();
 const { preset, customFrom, customTo, dateRange, setPreset, setCustomRange } = useDateRange();
 const now = useNow();
 const toast = useToast();

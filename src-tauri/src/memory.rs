@@ -116,7 +116,7 @@ fn scan(root: &Path) -> Vec<ProjectMemory> {
             files.sort_by(|a, b| (a.name != "MEMORY.md", &a.name).cmp(&(b.name != "MEMORY.md", &b.name)));
             let project = e.file_name().to_string_lossy().into_owned();
             Some(ProjectMemory {
-                name: crate::ingestion::file_discovery::derive_project_name(&project),
+                name: crate::ingestion::file_discovery::project_name(&e.path()),
                 project,
                 path: dir.to_string_lossy().into_owned(),
                 files,

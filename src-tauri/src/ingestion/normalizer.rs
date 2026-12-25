@@ -1,23 +1,14 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::compaction_utils::{compute_token_delta, strip_compaction_preamble};
-use super::file_discovery::derive_project_name;
 use super::id_generator::generate_id;
 use super::title_utils::{extract_slash_command_args, is_clear_command, should_skip_for_title, strip_image_refs};
 use super::types::{
     AssistantMessageData, CompactionEventRecord, ContentBlock, ConversationRecord, MessageRecord,
     NormalizedData, ParseResult, ToolCallRecord, ToolResultData, TokenUsageRecord,
 };
-
-/// Strip known system-injected XML tags, preserving legitimate XML in user content.
-static SYSTEM_TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"</?(system-reminder|local-command-caveat|local-command-stdout|command-name|command-message|command-args|antml:[a-z-]+)(?:\s[^>]*)?\s*/?>").unwrap()
-});
-
-static MULTI_NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
 
 /// Map parsed JSONL data into unified schema records ready for database insertion.
 /// Returns None if there are no messages to normalize (empty file).
@@ -26,7 +17,7 @@ static MULTI_NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").u
 /// conversation -> messages -> toolCalls -> tokenUsage
 pub fn normalize_conversation(
     parse_result: &ParseResult,
-    project_dir: &str,
+    project: &str,
     session_id_override: Option<&str>,
 ) -> Option<NormalizedData> {
     // Empty files produce no conversation
@@ -42,7 +33,7 @@ pub fn normalize_conversation(
         .unwrap_or_default();
 
     let conversation_id = generate_id(&["claude-code", &session_id]);
-    let project = Some(derive_project_name(project_dir));
+    let project = Some(project.to_string());
 
     // Title: the user's own, then Claude Code's, then a guess from the messages
     let log_title = parse_result
@@ -96,6 +87,7 @@ pub fn normalize_conversation(
             thinking: None,
             created_at: user.timestamp.clone(),
             model: None,
+            typed: user.typed,
         });
     }
 
@@ -110,6 +102,7 @@ pub fn normalize_conversation(
             thinking: extracted.thinking,
             created_at: assistant.timestamp.clone(),
             model: Some(assistant.model.clone()),
+            typed: false,
         });
     }
 
@@ -242,13 +235,11 @@ fn derive_title(parse_result: &ParseResult) -> Option<String> {
     let clear_idx = parse_result.user_messages.iter().rposition(|u| {
         u.content.as_deref().map_or(false, is_clear_command)
     });
-    let user_slice = match clear_idx {
-        Some(idx) => &parse_result.user_messages[(idx + 1)..],
-        None => &parse_result.user_messages[..],
-    };
+    let after_clear = clear_idx.map_or(0, |idx| idx + 1);
+    let user_slice: Vec<_> = parse_result.user_messages[after_clear..].iter().filter(|u| u.typed).collect();
 
     // Pass 0: command-args-first — prefer slash command args as title
-    for user in user_slice {
+    for user in &user_slice {
         if let Some(ref content) = user.content {
             if let Some(args) = extract_slash_command_args(content) {
                 let cleaned = strip_image_refs(&args);
@@ -261,7 +252,7 @@ fn derive_title(parse_result: &ParseResult) -> Option<String> {
     }
 
     // First pass: skip any user message matching skip patterns
-    for user in user_slice {
+    for user in &user_slice {
         if let Some(ref content) = user.content {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
@@ -286,7 +277,7 @@ fn derive_title(parse_result: &ParseResult) -> Option<String> {
     }
 
     // Second pass: strip XML tags from XML messages and use first with >10 chars of cleaned text
-    for user in user_slice {
+    for user in &user_slice {
         if let Some(ref content) = user.content {
             if content.trim().starts_with('<') {
                 // Try extracting slash command args from raw XML first
@@ -311,7 +302,7 @@ fn derive_title(parse_result: &ParseResult) -> Option<String> {
     }
 
     // Third pass: slash command fallback -- use first slash command as title
-    for user in user_slice {
+    for user in &user_slice {
         if let Some(ref content) = user.content {
             let trimmed = content.trim();
             if trimmed.starts_with('/') {
@@ -383,12 +374,6 @@ fn build_tool_result_lookup(parse_result: &ParseResult) -> HashMap<String, ToolR
     lookup
 }
 
-fn strip_system_xml_tags(text: &str) -> String {
-    let cleaned = SYSTEM_TAG_PATTERN.replace_all(text, "");
-    let cleaned = MULTI_NEWLINE.replace_all(&cleaned, "\n\n");
-    cleaned.trim().to_string()
-}
-
 struct ExtractedContent {
     content: Option<String>,
     thinking: Option<String>,
@@ -429,7 +414,7 @@ fn extract_assistant_content(blocks: &[ContentBlock]) -> ExtractedContent {
         Some(text_segments.join("\n"))
     };
 
-    let content = raw_content.map(|c| strip_system_xml_tags(&c));
+    let content = raw_content.map(|c| c.trim().to_string());
     let content = content.and_then(|c| if c.is_empty() { None } else { Some(c) });
 
     let thinking = if thinking_segments.is_empty() {
@@ -445,7 +430,6 @@ fn extract_assistant_content(blocks: &[ContentBlock]) -> ExtractedContent {
 mod tests {
     use super::*;
     use crate::ingestion::claude_code_parser::parse_jsonl_content;
-    use crate::ingestion::types::TokenUsageRaw;
 
     fn make_test_jsonl() -> String {
         let lines = vec![
@@ -461,7 +445,7 @@ mod tests {
     fn normalize_produces_correct_records() {
         let content = make_test_jsonl();
         let parse_result = parse_jsonl_content(&content).unwrap();
-        let normalized = normalize_conversation(&parse_result, "-Users-sachin-project", None).unwrap();
+        let normalized = normalize_conversation(&parse_result, "project", None).unwrap();
 
         // Conversation
         assert_eq!(normalized.conversation.agent, "claude-code");
@@ -543,13 +527,12 @@ mod tests {
     }
 
     #[test]
-    fn system_xml_tags_stripped() {
-        // Test that system-reminder tags are stripped but inner content preserved
-        let input = "<system-reminder>Important</system-reminder> Hello world";
+    fn answer_about_system_tags_is_kept_as_written() {
+        let input = "Look for `<system-reminder>` and </command-name>";
         let extracted = extract_assistant_content(&[ContentBlock::Text {
             text: input.to_string(),
         }]);
-        assert_eq!(extracted.content, Some("Important Hello world".to_string()));
+        assert_eq!(extracted.content, Some(input.to_string()));
     }
 
     #[test]

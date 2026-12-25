@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tokio::fs;
 
 use super::types::DiscoveredFile;
@@ -39,6 +41,7 @@ pub async fn discover_jsonl_files(base_dir: Option<&str>) -> Vec<DiscoveredFile>
         }
 
         let project_dir = entry.file_name().to_string_lossy().to_string();
+        let project = project_name(&project_path);
 
         // Recursively find all .jsonl files
         let mut stack = vec![project_path.clone()];
@@ -89,6 +92,7 @@ pub async fn discover_jsonl_files(base_dir: Option<&str>) -> Vec<DiscoveredFile>
                     files.push(DiscoveredFile {
                         file_path: child_path.to_string_lossy().to_string(),
                         project_dir: project_dir.clone(),
+                        project: project.clone(),
                         is_subagent,
                         session_id,
                         parent_session_id,
@@ -122,12 +126,45 @@ fn extract_parent_session_id(relative_path: &str) -> Option<String> {
     None
 }
 
+/// How Claude Code names the folder with the logs of a project
+pub fn filed_as(cwd: &str) -> String {
+    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+/// Name of the project whose logs are in this folder. The folder's own name does not tell `my-app`
+/// from `my/app`, so the logs are asked where they were written.
+pub fn project_name(logs: &Path) -> String {
+    static KNOWN: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let known = known.get_or_insert_default();
+    if let Some(name) = known.get(logs) {
+        return name.clone();
+    }
+    let dir_name = logs.file_name().unwrap_or_default().to_string_lossy();
+    let name = std::fs::read_dir(logs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|f| f.extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|f| crate::conversations::first_cwd(&f))
+        .find(|cwd| filed_as(cwd) == dir_name)
+        .and_then(|cwd| Some(Path::new(&cwd).file_name()?.to_string_lossy().into_owned()));
+    match name {
+        Some(name) => {
+            known.insert(logs.to_path_buf(), name.clone());
+            name
+        }
+        None => derive_project_name(&dir_name),
+    }
+}
+
 /// Derive a human-readable project name from a Claude Code directory name.
 ///
 /// Claude Code encodes absolute paths by replacing "/" with "-".
 /// If dirName starts with "-" (encoded absolute path), take the last segment.
 /// Otherwise return dirName as-is.
-pub fn derive_project_name(dir_name: &str) -> String {
+fn derive_project_name(dir_name: &str) -> String {
     if !dir_name.starts_with('-') {
         return dir_name.to_string();
     }
@@ -150,6 +187,17 @@ mod tests {
     #[test]
     fn derive_project_name_simple() {
         assert_eq!(derive_project_name("my-project"), "my-project");
+    }
+
+    #[test]
+    fn project_name_keeps_hyphens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logs = tmp.path().join("-Users-me-my-app");
+        std_fs::create_dir(&logs).unwrap();
+        assert_eq!(project_name(&logs), "app"); // nothing says otherwise
+        std_fs::write(logs.join("a.jsonl"), r#"{"cwd":"/Users/me/elsewhere"}"#).unwrap();
+        std_fs::write(logs.join("b.jsonl"), "{\"type\":\"mode\"}\n{\"cwd\":\"/Users/me/my-app\"}").unwrap();
+        assert_eq!(project_name(&logs), "my-app");
     }
 
     #[tokio::test]

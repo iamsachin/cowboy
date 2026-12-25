@@ -148,6 +148,7 @@ mod tests {
                 uuid: "u1".to_string(),
                 timestamp: "2024-01-01T10:00:00Z".to_string(),
                 content: None,
+                typed: false,
                 tool_results: vec![ToolResultData {
                     tool_use_id: "tu1".to_string(),
                     content: "File written".to_string(),

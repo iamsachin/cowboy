@@ -67,6 +67,9 @@ static SUBAGENT_TOOL_NAMES: LazyLock<HashSet<&'static str>> =
 /// Phase 1 (agentId - HIGH): Extract agentId from tool output, match to subagent sessionId.
 /// Phase 2 (description - MEDIUM): Compare tool call input.description to subagent first user message.
 /// Phase 3 (positional - LOW): Match by timestamp order as last resort.
+///
+/// Only sub-agents of the parent's own session are considered. A parent may be a sub-agent itself: what
+/// it starts is filed under the same session, so there only phase 1 can tell who started what.
 pub fn link_subagents<F1, F2, F3>(
     parent_files: &[DiscoveredFile],
     subagent_files: &[DiscoveredFile],
@@ -97,21 +100,23 @@ where
     let mut matched_subagent_session_ids: HashSet<String> = HashSet::new();
     let mut matched_tool_call_ids: HashSet<String> = HashSet::new();
 
-    for parent_file in parent_files {
-        let parent_conv_id = match get_conversation_id(&parent_file.session_id) {
-            Some(id) => id,
-            None => continue,
-        };
+    let parents: Vec<(&DiscoveredFile, String, Vec<ToolCallInfo>)> = parent_files
+        .iter()
+        .filter_map(|file| {
+            let conv_id = get_conversation_id(&file.session_id)?;
+            let mut calls = get_tool_calls(&conv_id);
+            calls.retain(|tc| SUBAGENT_TOOL_NAMES.contains(tc.name.as_str()));
+            Some((file, conv_id, calls))
+        })
+        .collect();
 
-        let tool_calls_list = get_tool_calls(&parent_conv_id);
-        let agent_tool_calls: Vec<&ToolCallInfo> = tool_calls_list
-            .iter()
-            .filter(|tc| SUBAGENT_TOOL_NAMES.contains(tc.name.as_str()))
-            .collect();
+    // Every certain match first, so that no guess below takes its sub-agent
+    for (parent_file, parent_conv_id, agent_tool_calls) in &parents {
+        let session = parent_file.parent_session_id.as_ref().unwrap_or(&parent_file.session_id);
 
         // ── Phase 1: agentId matching (HIGH confidence) ────────────────
 
-        for tc in &agent_tool_calls {
+        for tc in agent_tool_calls {
             if matched_tool_call_ids.contains(&tc.id) {
                 continue;
             }
@@ -126,7 +131,7 @@ where
                 None => continue,
             };
 
-            if !subagent_by_session_id.contains_key(agent_id.as_str())
+            if subagent_by_session_id.get(agent_id.as_str()).is_none_or(|sf| sf.parent_session_id.as_ref() != Some(session))
                 || matched_subagent_session_ids.contains(&agent_id)
             {
                 continue;
@@ -147,15 +152,23 @@ where
             matched_tool_call_ids.insert(tc.id.clone());
             matched_subagent_session_ids.insert(agent_id);
         }
+    }
+
+    for (parent_file, parent_conv_id, agent_tool_calls) in parents.iter().filter(|(file, ..)| !file.is_subagent) {
+        let own_subagents: Vec<&DiscoveredFile> = valid_subagent_files
+            .iter()
+            .copied()
+            .filter(|sf| sf.parent_session_id.as_ref() == Some(&parent_file.session_id))
+            .collect();
 
         // ── Phase 2: description matching (MEDIUM confidence) ──────────
 
         if let Some(get_first_msg) = get_first_user_message {
-            let unmatched_tool_calls: Vec<&&ToolCallInfo> = agent_tool_calls
+            let unmatched_tool_calls: Vec<&ToolCallInfo> = agent_tool_calls
                 .iter()
                 .filter(|tc| !matched_tool_call_ids.contains(&tc.id))
                 .collect();
-            let unmatched_subagents: Vec<&&DiscoveredFile> = valid_subagent_files
+            let unmatched_subagents: Vec<&&DiscoveredFile> = own_subagents
                 .iter()
                 .filter(|sf| !matched_subagent_session_ids.contains(&sf.session_id))
                 .collect();
@@ -214,13 +227,13 @@ where
 
         // ── Phase 3: positional matching (LOW confidence) ──────────────
 
-        let mut remaining_tool_calls: Vec<&&ToolCallInfo> = agent_tool_calls
+        let mut remaining_tool_calls: Vec<&ToolCallInfo> = agent_tool_calls
             .iter()
             .filter(|tc| !matched_tool_call_ids.contains(&tc.id))
             .collect();
         remaining_tool_calls.sort_by(|a, b| a.created_at.cmp(&b.created_at));
 
-        let remaining_subagents: Vec<&&DiscoveredFile> = valid_subagent_files
+        let remaining_subagents: Vec<&&DiscoveredFile> = own_subagents
             .iter()
             .filter(|sf| !matched_subagent_session_ids.contains(&sf.session_id))
             .collect();
@@ -280,6 +293,7 @@ mod tests {
         let parent_files = vec![DiscoveredFile {
             file_path: "/parent/session.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: false,
             session_id: "parent-sess".to_string(),
             parent_session_id: None,
@@ -287,6 +301,7 @@ mod tests {
         let subagent_files = vec![DiscoveredFile {
             file_path: "/sub/abc123.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: true,
             session_id: "abc123".to_string(),
             parent_session_id: Some("parent-sess".to_string()),
@@ -326,6 +341,7 @@ mod tests {
         let parent_files = vec![DiscoveredFile {
             file_path: "/parent/session.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: false,
             session_id: "parent-sess".to_string(),
             parent_session_id: None,
@@ -333,6 +349,7 @@ mod tests {
         let subagent_files = vec![DiscoveredFile {
             file_path: "/sub/sub-sess.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: true,
             session_id: "sub-sess".to_string(),
             parent_session_id: Some("parent-sess".to_string()),
@@ -371,6 +388,7 @@ mod tests {
         let parent_files = vec![DiscoveredFile {
             file_path: "/parent/session.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: false,
             session_id: "parent-sess".to_string(),
             parent_session_id: None,
@@ -378,6 +396,7 @@ mod tests {
         let subagent_files = vec![DiscoveredFile {
             file_path: "/sub/sub-sess.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: true,
             session_id: "sub-sess".to_string(),
             parent_session_id: Some("parent-sess".to_string()),
@@ -410,11 +429,41 @@ mod tests {
         assert_eq!(results[0].match_confidence, MatchConfidence::Low);
     }
 
+    fn file(session: &str, parent: Option<&str>) -> DiscoveredFile {
+        DiscoveredFile {
+            file_path: format!("/{session}.jsonl"),
+            project_dir: "/project".into(),
+            project: "project".into(),
+            is_subagent: parent.is_some(),
+            session_id: session.into(),
+            parent_session_id: parent.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn stays_in_the_session_and_links_nested_agents() {
+        let sessions = [file("a", None), file("b", None), file("a1", Some("b"))];
+        let agents = [file("a2", Some("b")), file("a1", Some("b"))];
+        // `a` has a call without a sub-agent; `b` started `a1`, which started `a2`
+        let calls = |conv: &str| {
+            let output = match conv {
+                "b" => Some("agentId: a1".to_string()),
+                "a1" => Some("agentId: a2".to_string()),
+                _ => None,
+            };
+            vec![ToolCallInfo { id: format!("call-{conv}"), name: "Agent".into(), input: serde_json::json!({}), output, created_at: "t".into() }]
+        };
+        let links = link_subagents(&sessions, &agents, &calls, &|s: &str| Some(s.to_string()), None::<&fn(&str) -> Option<String>>);
+        let got: Vec<_> = links.iter().map(|l| (l.tool_call_id.as_str(), l.subagent_conversation_id.as_str())).collect();
+        assert_eq!(got, [("call-b", "a1"), ("call-a1", "a2")]);
+    }
+
     #[test]
     fn filters_acompact_prefixed_subagent_files() {
         let parent_files = vec![DiscoveredFile {
             file_path: "/parent/session.jsonl".to_string(),
             project_dir: "/project".to_string(),
+            project: "project".to_string(),
             is_subagent: false,
             session_id: "parent-sess".to_string(),
             parent_session_id: None,
@@ -423,6 +472,7 @@ mod tests {
             DiscoveredFile {
                 file_path: "/sub/acompact-123.jsonl".to_string(),
                 project_dir: "/project".to_string(),
+                project: "project".to_string(),
                 is_subagent: true,
                 session_id: "acompact-123".to_string(),
                 parent_session_id: Some("parent-sess".to_string()),

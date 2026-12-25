@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Messages you type while Claude is working are no longer missing from conversations, search and counts. Those in logs that still exist are added
+- The activity by hour and "Your day" count only what you typed, not notices, summaries or messages from other agents
+- Projects with a hyphen in their name show the whole name, so `my-app` and `your-app` are no longer both `app`
+- Sub-agents are no longer linked to a call in another conversation, and those started by another sub-agent are linked to the call that started them
+- Plans keep all their steps when the numbering starts again in each section, and a long plan without steps can't stop the app from reading data
+- Replies you interrupted are included in the cost
+- Claude's answers are stored as written, including tags such as `<system-reminder>`
+- Less work while Claude is running: sub-agent logs are read again only when they change
+
 ## v4.2.0
 
 ### New

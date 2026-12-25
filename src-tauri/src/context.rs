@@ -187,7 +187,7 @@ fn projects(folders: &[String]) -> Vec<Project> {
                 let project = dir.file_name()?.to_string_lossy().into_owned();
                 Some(Project {
                     path: text(&memory),
-                    name: crate::ingestion::file_discovery::derive_project_name(&project),
+                    name: crate::ingestion::file_discovery::project_name(&dir),
                     folder: folder_of(&project, logs.iter().map(|(_, f)| f.as_path())),
                     project,
                     config: config.clone(),
@@ -202,10 +202,9 @@ fn projects(folders: &[String]) -> Vec<Project> {
 
 /// A log can begin in another folder than the one Claude Code filed it under, so the names are compared.
 fn folder_of<'a>(project: &str, logs: impl Iterator<Item = &'a Path>) -> Option<String> {
-    let filed_as = |cwd: &str| cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>();
     let mut first = None;
     for cwd in logs.take(5).filter_map(crate::conversations::first_cwd) {
-        if filed_as(&cwd) == project {
+        if crate::ingestion::file_discovery::filed_as(&cwd) == project {
             return Some(cwd);
         }
         first.get_or_insert(cwd);

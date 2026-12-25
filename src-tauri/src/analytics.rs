@@ -628,7 +628,7 @@ async fn hours(
                 INNER JOIN conversations ON messages.conversation_id = conversations.id
                 WHERE messages.created_at >= ?1 AND messages.created_at <= ?2
                     AND (?3 IS NULL OR conversations.agent = ?3) AND ", of_account!("conversations", "?4"), "
-                    AND messages.role = 'user' AND messages.content != ''
+                    AND messages.typed
                     AND conversations.parent_conversation_id IS NULL
                 GROUP BY weekday, hour",
             ))?;
@@ -1111,7 +1111,7 @@ mod tests {
                 conn.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES ('m', 'c', 'assistant', ?1)", [&before])?;
                 conn.execute("INSERT INTO conversations (id, agent, project, created_at, updated_at, parent_conversation_id) VALUES ('sub', 'codex', 'shop', '2020-01-01', '2020-01-01', 'c')", [])?;
                 for (id, conversation, content) in [("typed", "c", Some("Hello")), ("tool result", "c", None), ("empty", "c", Some("")), ("sub-agent prompt", "sub", Some("Look"))] {
-                    conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?1, ?2, 'user', ?3, ?4)", params![id, conversation, content, &after])?;
+                    conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at, typed) VALUES (?1, ?2, 'user', ?3, ?4, ?5)", params![id, conversation, content, &after, id == "typed" || conversation == "sub"])?;
                 }
                 conn.execute("INSERT INTO tool_calls (id, message_id, conversation_id, name, created_at) VALUES ('t', 'm', 'c', 'Bash', ?1)", [&after])?;
                 for (id, tokens, at) in [("1", 1000, &before), ("2", 3000, &after)] {

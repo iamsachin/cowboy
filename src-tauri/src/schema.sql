@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS messages (
     content TEXT,
     thinking TEXT,
     created_at TEXT NOT NULL,
-    model TEXT
+    model TEXT,
+    -- 1 if the user wrote it; notices, summaries and tool results are stored as user messages too
+    typed INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS tool_calls (

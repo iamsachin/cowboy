@@ -130,12 +130,7 @@ fn read_events(conn: &Connection, since: &str, account: &Option<String>) -> rusq
                 AND ", of_account!("conversations", "?2"), "
         )
         SELECT chats.chat, chats.project, m.created_at,
-            chats.top AND m.role = 'user' AND COALESCE(m.content, '') != ''
-                AND m.content NOT LIKE '<task-notification%' AND m.content NOT LIKE '<system-reminder%'
-                AND m.content NOT LIKE '<artifact-content%' AND m.content NOT LIKE '[Image: %'
-                AND m.content NOT LIKE '<local-command%' AND m.content NOT LIKE '[Request interrupted%'
-                AND m.content NOT LIKE 'Base directory for this skill:%'
-                AND m.content NOT LIKE 'This session is being continued%',
+            chats.top AND m.typed,
             chats.top AND m.id IN (SELECT message_id FROM tool_calls WHERE conversation_id IN (SELECT id FROM chats) AND name IN ('AskUserQuestion', 'ExitPlanMode'))
         FROM chats JOIN messages m ON m.conversation_id = chats.id
         WHERE m.created_at >= ?1
@@ -353,7 +348,7 @@ mod tests {
             .call(move |conn| {
                 for (id, project) in [("c", "shop"), ("h", "secret")] {
                     conn.execute("INSERT INTO conversations (id, agent, project, created_at, updated_at, status) VALUES (?1, 'claude-code', ?2, ?3, ?4, 'active')", [id, project, &ago(60), &ago(1)])?;
-                    conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?1 || '1', ?1, 'user', 'Hello', ?2)", [id, &ago(60)])?;
+                    conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at, typed) VALUES (?1 || '1', ?1, 'user', 'Hello', ?2, 1)", [id, &ago(60)])?;
                     conn.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES (?1 || '2', ?1, 'assistant', ?2)", [id, &ago(50)])?;
                 }
                 conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('n1', 'c', 'user', '<local-command-stdout>ok', ?1), ('n2', 'c', 'user', '[Request interrupted by user]', ?1)", [ago(60)])?;

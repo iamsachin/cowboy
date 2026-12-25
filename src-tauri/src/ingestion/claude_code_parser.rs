@@ -40,6 +40,46 @@ struct LogLine {
     custom_title: Option<String>,
     account_uuid: Option<String>,
     organization_uuid: Option<String>,
+    is_meta: Option<bool>,
+    origin: Option<Origin>,
+    attachment: Option<Attachment>,
+}
+
+/// Who a user line comes from. Older versions of Claude Code leave it out.
+#[derive(Deserialize)]
+struct Origin {
+    kind: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Attachment {
+    r#type: Option<String>,
+    command_mode: Option<String>,
+    prompt: Option<serde_json::Value>,
+    origin: Option<Origin>,
+    is_meta: Option<bool>,
+}
+
+/// How texts begin that Claude Code stores as user messages though nobody typed them. Only needed
+/// for lines without an origin.
+pub const NOT_TYPED: [&str; 8] = [
+    "<task-notification",
+    "<system-reminder",
+    "<artifact-content",
+    "<local-command",
+    "[Image: ",
+    "[Request interrupted",
+    "Base directory for this skill:",
+    "This session is being continued",
+];
+
+fn is_typed(text: &str, origin: Option<&Origin>) -> bool {
+    match origin.and_then(|o| o.kind.as_deref()) {
+        // A plugin's slash command names the plugin as its origin
+        Some(kind) => kind == "human" || text.starts_with("<command-"),
+        None => !NOT_TYPED.iter().any(|start| text.starts_with(start)),
+    }
 }
 
 /// On the `compact_boundary` line, which comes before the summary.
@@ -107,7 +147,25 @@ fn parse_jsonl(mut reader: impl BufRead) -> std::io::Result<ParseResult> {
                             .map(|s| s.to_string()),
                     });
                 }
-                process_user_line(&mut result, &uuid, &timestamp, message);
+                let injected = line.is_meta == Some(true) || line.is_compact_summary == Some(true);
+                process_user_line(&mut result, &uuid, &timestamp, message, line.origin.as_ref(), injected);
+            }
+            // What the user types while the agent works is logged only as an attachment
+            Some("attachment") => {
+                let queued = line.attachment.filter(|a| {
+                    a.r#type.as_deref() == Some("queued_command")
+                        && a.command_mode.as_deref() == Some("prompt")
+                        && a.is_meta != Some(true)
+                        && line.is_meta != Some(true)
+                });
+                let origin = queued.as_ref().and_then(|a| a.origin.as_ref()).or(line.origin.as_ref());
+                let human = origin.and_then(|o| o.kind.as_deref()).is_none_or(|kind| kind == "human");
+                let Some(prompt) = queued.as_ref().filter(|_| human).and_then(|a| a.prompt.clone()) else {
+                    result.skipped_lines += 1;
+                    continue;
+                };
+                let message = serde_json::json!({ "content": prompt });
+                process_user_line(&mut result, &uuid, &timestamp, Some(&message), origin, false);
             }
             Some("assistant") => {
                 process_assistant_chunk(&mut chunk_map, &uuid, &timestamp, message)
@@ -159,11 +217,14 @@ fn process_user_line(
     uuid: &str,
     timestamp: &str,
     message: Option<&serde_json::Value>,
+    origin: Option<&Origin>,
+    injected: bool,
 ) {
     let mut user_data = UserMessageData {
         uuid: uuid.to_string(),
         timestamp: timestamp.to_string(),
         content: None,
+        typed: false,
         tool_results: Vec::new(),
     };
 
@@ -209,6 +270,8 @@ fn process_user_line(
         }
     }
 
+    user_data.typed = !injected
+        && user_data.content.as_deref().is_some_and(|text| !text.trim().is_empty() && is_typed(text, origin));
     result.user_messages.push(user_data);
 }
 
@@ -345,15 +408,18 @@ fn process_assistant_chunk(
         accumulator.earliest_timestamp = timestamp.to_string();
     }
 
-    // Only capture usage from the FINAL chunk (non-null stop_reason)
+    // The final chunk (non-null stop_reason) has the real usage. An interrupted message never gets
+    // one, so keep the last usage seen until then.
     let stop_reason = msg.get("stop_reason");
     let has_stop = stop_reason.is_some() && !stop_reason.unwrap().is_null();
 
-    if has_stop {
+    if has_stop || streaming {
         let usage = msg
             .get("usage")
             .and_then(|u| serde_json::from_value::<TokenUsageRaw>(u.clone()).ok());
-        accumulator.final_usage = usage;
+        accumulator.final_usage = usage.or(accumulator.final_usage.take());
+    }
+    if has_stop {
         accumulator.stop_reason = stop_reason
             .and_then(|s| s.as_str())
             .unwrap_or("")
@@ -550,6 +616,50 @@ mod tests {
         assert_eq!(msg.tool_use_blocks.len(), 2);
         assert_eq!(msg.first_uuid, "a1");
         assert_eq!(msg.later_uuids, ["a2", "a5", "a3", "a4"]);
+    }
+
+    #[test]
+    fn messages_typed_while_the_agent_works_are_kept() {
+        let queued = |uuid: &str, rest: &str| {
+            format!(r#"{{"type":"attachment","uuid":"{uuid}","sessionId":"s1","timestamp":"2026-01-01T10:00:00Z","attachment":{{"type":"queued_command",{rest}}}}}"#)
+        };
+        let content = [
+            queued("q1", r#""commandMode":"prompt","origin":{"kind":"human"},"prompt":"also fix the footer""#),
+            queued("q2", r#""commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"like this"},{"type":"image","source":{}}]"#),
+            queued("q3", r#""commandMode":"prompt","origin":{"kind":"peer"},"isMeta":true,"prompt":"from another agent""#),
+            queued("q4", r#""commandMode":"task-notification","origin":{"kind":"task-notification"},"prompt":"<task-notification>""#),
+            r#"{"type":"attachment","uuid":"x","attachment":{"type":"todo_reminder","content":[]}}"#.to_string(),
+        ]
+        .join("\n");
+        let result = parse_jsonl_content(&content).unwrap();
+        let got: Vec<_> = result.user_messages.iter().map(|u| (u.uuid.as_str(), u.content.as_deref().unwrap(), u.typed)).collect();
+        assert_eq!(got, [("q1", "also fix the footer", true), ("q2", "like this", true)]);
+        assert_eq!(result.skipped_lines, 3);
+    }
+
+    #[test]
+    fn only_what_the_user_wrote_is_typed() {
+        for (extra, text, typed) in [
+            ("", "Hello", true),
+            (r#""origin":{"kind":"human"},"#, "[Request interrupted is what it says", true),
+            (r#""origin":{"kind":"plugin","name":"p"},"#, "<command-message>p:go", true),
+            ("", "<command-name>/clear", true),
+            ("", "[Request interrupted by user]", false),
+            (r#""origin":{"kind":"task-notification"},"#, "Done", false),
+            (r#""isMeta":true,"#, "Hello", false),
+            (r#""isCompactSummary":true,"#, "Summary", false),
+            ("", " ", false),
+        ] {
+            let line = format!(r#"{{"type":"user","uuid":"u","timestamp":"t",{extra}"message":{{"content":"{text}"}}}}"#);
+            assert_eq!(parse_jsonl_content(&line).unwrap().user_messages[0].typed, typed, "{line}");
+        }
+    }
+
+    #[test]
+    fn interrupted_message_keeps_its_usage() {
+        let line = r#"{"type":"assistant","uuid":"a1","timestamp":"t","message":{"id":"m1","model":"claude-opus-5-6","content":[],"stop_reason":null,"usage":{"input_tokens":3,"output_tokens":7}}}"#;
+        let result = parse_jsonl_content(line).unwrap();
+        assert_eq!(result.assistant_messages[0].usage.as_ref().unwrap().output_tokens, 7);
     }
 
     #[test]

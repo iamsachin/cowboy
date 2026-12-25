@@ -11,7 +11,7 @@ pub mod subagent_summarizer;
 pub mod snapshot;
 pub mod migration;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::{extract::State, routing::{get, post}, Json, Router};
@@ -32,7 +32,10 @@ use self::plan_extractor::{extract_plans_from_tool_calls, infer_step_completion,
 use self::snapshot::{snapshot_conversation, track_changes};
 use self::subagent_linker::{link_subagents, ToolCallInfo};
 use self::subagent_summarizer::summarize_subagent;
-use self::types::{DiscoveredFile, IngestionLastRun, IngestionProgress, IngestionStats, IngestionStatus, NormalizedData};
+use self::types::{
+    DiscoveredFile, IngestionLastRun, IngestionProgress, IngestionStats, IngestionStatus, MessageRecord, NormalizedData,
+    ToolCallRecord,
+};
 
 // ── Shared ingestion status ─────────────────────────────────────────────
 
@@ -109,6 +112,9 @@ pub async fn run_ingestion(
     state: &AppState,
     status: SharedStatus,
 ) -> Result<IngestionStats, Box<dyn std::error::Error + Send + Sync>> {
+    // One at a time: an older read that finishes last would overwrite newer data
+    static RUNNING: Mutex<()> = Mutex::const_new(());
+    let _running = RUNNING.lock().await;
     let start_time = std::time::Instant::now();
 
     {
@@ -145,7 +151,7 @@ pub async fn run_ingestion(
             if result.cursor_data_purged > 0
                 || result.titles_fixed > 0
                 || result.models_fixed > 0
-                || result.content_fixed > 0
+                || result.links_and_plans_repaired > 0
                 || result.stale_links_cleared > 0
                 || result.subagent_fts_backfilled > 0
             {
@@ -175,8 +181,14 @@ pub async fn run_ingestion(
         }
     }
 
+    let mut changed = HashSet::new();
     for file in &files {
-        match process_claude_code_file(state, file, &mut stats).await {
+        let skipped = stats.files_skipped;
+        let result = process_claude_code_file(state, file, &mut stats).await;
+        if stats.files_skipped == skipped {
+            changed.insert(generate_id(&["claude-code", &file.session_id]));
+        }
+        match result {
             Ok(events) => {
                 // Emit events immediately per-file for lower latency
                 for event in &events {
@@ -196,7 +208,7 @@ pub async fn run_ingestion(
     }
 
     // ── Subagent linking ────────────────────────────────────────────────
-    if let Err(e) = link_subagents_post_processing(state, &files).await {
+    if let Err(e) = link_subagents_post_processing(state, &files, changed).await {
         eprintln!("Subagent linking error (non-fatal): {}", e);
     }
 
@@ -304,7 +316,7 @@ async fn process_claude_code_file(
 
     let normalized = normalize_conversation(
         &parse_result,
-        &file.project_dir,
+        &file.project,
         if file.is_subagent {
             Some(file.session_id.as_str())
         } else {
@@ -327,7 +339,8 @@ async fn process_claude_code_file(
 
             let tx = conn.transaction()?;
             insert_conversation_data(&tx, &norm_clone)?;
-            insert_extracted_plans_sql(&tx, &norm_clone)?;
+            let conv = &norm_clone.conversation;
+            insert_extracted_plans_sql(&tx, &conv.id, conv.title.as_deref(), &conv.created_at, &norm_clone.messages, &norm_clone.tool_calls)?;
             delete_superseded_messages(&tx, &norm_clone)?;
             tx.commit()?;
 
@@ -365,6 +378,7 @@ async fn process_claude_code_file(
 async fn link_subagents_post_processing(
     state: &AppState,
     files: &[DiscoveredFile],
+    changed: HashSet<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let subagent_files: Vec<&DiscoveredFile> = files.iter().filter(|f| f.is_subagent).collect();
     if subagent_files.is_empty() {
@@ -431,25 +445,23 @@ async fn link_subagents_post_processing(
             .push(f.clone());
     }
 
-    for (_, project_files) in &files_by_project {
-        let parent_files: Vec<DiscoveredFile> = project_files
-            .iter()
-            .filter(|f| !f.is_subagent)
-            .cloned()
-            .collect();
+    let changed = Arc::new(changed);
+    for parent_files in files_by_project.values() {
+        let project_files = parent_files;
         let proj_subagent_files: Vec<DiscoveredFile> = project_files
             .iter()
             .filter(|f| f.is_subagent)
             .cloned()
             .collect();
 
-        if proj_subagent_files.is_empty() || parent_files.is_empty() {
+        if proj_subagent_files.is_empty() {
             continue;
         }
 
         // Get tool calls and conversation IDs from DB
         let parent_files_clone = parent_files.clone();
         let sub_files_clone = proj_subagent_files.clone();
+        let changed = changed.clone();
 
         let links = state
             .db
@@ -467,7 +479,7 @@ async fn link_subagents_post_processing(
                 let get_tool_calls_fn = |conv_id: &str| -> Vec<ToolCallInfo> {
                     let mut stmt = conn
                         .prepare(
-                            "SELECT id, name, input, output, created_at FROM tool_calls WHERE conversation_id = ?1",
+                            "SELECT id, name, input, output, created_at FROM tool_calls WHERE conversation_id = ?1 AND name IN ('Task', 'Agent')",
                         )
                         .unwrap();
                     stmt.query_map(rusqlite::params![conv_id], |row| {
@@ -499,13 +511,27 @@ async fn link_subagents_post_processing(
                     .flatten()
                 };
 
-                let links = link_subagents(
+                let mut links = link_subagents(
                     &parent_files_clone,
                     &sub_files_clone,
                     &get_tool_calls_fn,
                     &get_conv_id,
                     Some(&get_first_msg),
                 );
+                // What is stored already and cannot have changed needs no second read of its log
+                let mut stored = conn.prepare(
+                    "SELECT 1 FROM tool_calls WHERE id = ?1 AND subagent_conversation_id = ?2
+                         AND json_extract(subagent_summary, '$.matchConfidence') = ?3",
+                )?;
+                let mut fresh = Vec::new();
+                for link in links.drain(..) {
+                    if changed.contains(&link.subagent_conversation_id)
+                        || !stored.exists([&link.tool_call_id, &link.subagent_conversation_id, link.match_confidence.as_str()])?
+                    {
+                        fresh.push(link);
+                    }
+                }
+                let links = fresh;
 
                 Ok::<_, tokio_rusqlite::Error>(links)
             })
@@ -545,6 +571,17 @@ async fn link_subagents_post_processing(
                 .call(move |conn| {
                     let tx = conn.transaction()?;
                     for link in &links_for_update {
+                        // An earlier guess may have given this sub-agent to another call
+                        tx.execute(
+                            "DELETE FROM subagent_fts WHERE tool_call_id IN (SELECT id FROM tool_calls
+                                 WHERE subagent_conversation_id = ?1 AND id != ?2 AND json_extract(subagent_summary, '$.matchConfidence') != 'high')",
+                            rusqlite::params![link.subagent_conversation_id, link.tool_call_id],
+                        )?;
+                        tx.execute(
+                            "UPDATE tool_calls SET subagent_conversation_id = NULL, subagent_summary = NULL
+                                 WHERE subagent_conversation_id = ?1 AND id != ?2 AND json_extract(subagent_summary, '$.matchConfidence') != 'high'",
+                            rusqlite::params![link.subagent_conversation_id, link.tool_call_id],
+                        )?;
                         tx.execute(
                             "UPDATE tool_calls SET subagent_conversation_id = ?1 WHERE id = ?2",
                             rusqlite::params![link.subagent_conversation_id, link.tool_call_id],
@@ -725,10 +762,16 @@ fn insert_conversation_data(
         "completed"
     };
 
+    // A project that gets its right name stays hidden
+    tx.execute(
+        "INSERT OR IGNORE INTO hidden_projects SELECT ?2 FROM conversations
+         WHERE id = ?1 AND project != ?2 AND project IN (SELECT project FROM hidden_projects)",
+        rusqlite::params![conv.id, conv.project],
+    )?;
     tx.execute(
         "INSERT INTO conversations (id, agent, project, title, created_at, updated_at, model, status, account) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10) \
-         ON CONFLICT(id) DO UPDATE SET updated_at = ?6, status = ?8, account = COALESCE(?10, account), \
+         ON CONFLICT(id) DO UPDATE SET project = ?3, updated_at = ?6, status = ?8, account = COALESCE(?10, account), \
          title = CASE WHEN ?9 OR conversations.title IS NULL THEN ?4 ELSE conversations.title END",
         rusqlite::params![
             conv.id,
@@ -746,10 +789,10 @@ fn insert_conversation_data(
 
     for msg in &normalized.messages {
         tx.execute(
-            "INSERT INTO messages (id, conversation_id, role, content, thinking, created_at, model) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-             ON CONFLICT(id) DO UPDATE SET content = excluded.content, thinking = excluded.thinking \
-             WHERE content IS NOT excluded.content OR thinking IS NOT excluded.thinking",
+            "INSERT INTO messages (id, conversation_id, role, content, thinking, created_at, model, typed) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(id) DO UPDATE SET content = excluded.content, thinking = excluded.thinking, typed = excluded.typed \
+             WHERE content IS NOT excluded.content OR thinking IS NOT excluded.thinking OR typed != excluded.typed",
             rusqlite::params![
                 msg.id,
                 msg.conversation_id,
@@ -758,6 +801,7 @@ fn insert_conversation_data(
                 msg.thinking,
                 msg.created_at,
                 msg.model,
+                msg.typed,
             ],
         )?;
     }
@@ -812,6 +856,12 @@ fn insert_conversation_data(
                 tu.created_at,
                 tu.cache_creation_1h_tokens,
             ],
+        )?;
+        // A message read while it was being written had only its first numbers
+        tx.execute(
+            "UPDATE OR IGNORE token_usage SET input_tokens = ?2, output_tokens = ?3, cache_read_tokens = ?4, cache_creation_tokens = ?5 \
+             WHERE id = ?1 AND (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) IS NOT (?2, ?3, ?4, ?5)",
+            rusqlite::params![tu.id, tu.input_tokens, tu.output_tokens, tu.cache_read_tokens, tu.cache_creation_tokens],
         )?;
     }
 
@@ -904,15 +954,19 @@ fn build_subagent_fts_text(
 
 /// Extract plans from assistant messages and insert into plans/plan_steps tables.
 fn insert_extracted_plans_sql(
-    tx: &rusqlite::Transaction,
-    normalized: &NormalizedData,
+    tx: &rusqlite::Connection,
+    conversation_id: &str,
+    title: Option<&str>,
+    created_at: &str,
+    messages: &[MessageRecord],
+    tool_calls: &[ToolCallRecord],
 ) -> Result<(), rusqlite::Error> {
     // Delete existing plans for this conversation
     let existing_plan_ids: Vec<String> = {
         let mut stmt = tx.prepare(
             "SELECT id FROM plans WHERE conversation_id = ?1",
         )?;
-        let rows: Vec<String> = stmt.query_map(rusqlite::params![normalized.conversation.id], |row| {
+        let rows: Vec<String> = stmt.query_map(rusqlite::params![conversation_id], |row| {
             row.get::<_, String>(0)
         })?
         .filter_map(|r| r.ok())
@@ -929,21 +983,20 @@ fn insert_extracted_plans_sql(
     if !existing_plan_ids.is_empty() {
         tx.execute(
             "DELETE FROM plans WHERE conversation_id = ?1",
-            rusqlite::params![normalized.conversation.id],
+            rusqlite::params![conversation_id],
         )?;
     }
 
     // Extract plans from ExitPlanMode tool calls only
-    let extracted = extract_plans_from_tool_calls(&normalized.tool_calls, normalized.conversation.title.as_deref());
+    let extracted = extract_plans_from_tool_calls(tool_calls, title);
 
     for plan in &extracted {
         // Find the source message's created_at for completion context
-        let source_msg = normalized.messages.iter().find(|m| m.id == plan.source_message_id);
+        let source_msg = messages.iter().find(|m| m.id == plan.source_message_id);
         let source_created_at = source_msg.map(|m| m.created_at.as_str()).unwrap_or("");
 
         // Build completion context from messages after the plan source
-        let later_messages: Vec<LaterMessage> = normalized
-            .messages
+        let later_messages: Vec<LaterMessage> = messages
             .iter()
             .filter(|m| m.created_at.as_str() > source_created_at)
             .map(|m| LaterMessage {
@@ -951,8 +1004,7 @@ fn insert_extracted_plans_sql(
                 content: m.content.clone(),
             })
             .collect();
-        let tool_call_refs: Vec<ToolCallRef> = normalized
-            .tool_calls
+        let tool_call_refs: Vec<ToolCallRef> = tool_calls
             .iter()
             .map(|tc| ToolCallRef {
                 name: tc.name.clone(),
@@ -991,20 +1043,20 @@ fn insert_extracted_plans_sql(
         };
 
         let plan_id = generate_id(&[
-            &normalized.conversation.id,
+            conversation_id,
             "plan",
             &plan.source_message_id,
             &plan.title,
         ]);
 
-        let plan_created_at = source_msg.map(|m| m.created_at.as_str()).unwrap_or(&normalized.conversation.created_at);
+        let plan_created_at = source_msg.map(|m| m.created_at.as_str()).unwrap_or(created_at);
 
         tx.execute(
             "INSERT OR IGNORE INTO plans (id, conversation_id, source_message_id, title, total_steps, completed_steps, status, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             rusqlite::params![
                 plan_id,
-                normalized.conversation.id,
+                conversation_id,
                 plan.source_message_id,
                 plan.title,
                 plan.steps.len() as i64,
@@ -1143,6 +1195,7 @@ mod tests {
         let file = DiscoveredFile {
             file_path: path.to_string_lossy().into_owned(),
             project_dir: "-Users-me-proj".into(),
+            project: "proj".into(),
             is_subagent: false,
             session_id: session.into(),
             parent_session_id: None,
@@ -1240,6 +1293,53 @@ mod tests {
         assert_eq!(count(&state, "SELECT count(*) FROM conversations").await, 2);
         assert_eq!(count(&state, "SELECT count(*) FROM messages WHERE content = 'Reading.'").await, 2);
         assert_eq!(count(&state, "SELECT sum(output_tokens) FROM token_usage").await, 5);
+    }
+
+    #[tokio::test]
+    async fn renamed_project_stays_hidden_and_partial_usage_is_completed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path().join("t.db")).await;
+        let lines = session_lines("s1");
+        let partial = lines[1].replace(r#""stop_reason":"tool_use""#, r#""stop_reason":null"#).replace(r#""output_tokens":5"#, r#""output_tokens":1"#);
+        ingest(&state, tmp.path(), "s1", &[lines[0].clone(), partial]).await;
+        assert_eq!(count(&state, "SELECT output_tokens FROM token_usage").await, 1);
+        state.db.call(|c| c.execute_batch("UPDATE conversations SET project = 'old'; INSERT INTO hidden_projects VALUES ('old')")).await.unwrap();
+
+        ingest(&state, tmp.path(), "s1", &lines).await;
+        assert_eq!(count(&state, "SELECT sum(output_tokens) FROM token_usage").await, 5);
+        assert_eq!(count(&state, "SELECT count(*) FROM conversations JOIN hidden_projects USING (project) WHERE project = 'proj'").await, 1);
+    }
+
+    #[tokio::test]
+    async fn subagent_logs_are_summarized_only_when_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logs = tmp.path().join("logs/-Users-me-proj");
+        let agents = logs.join("s1/subagents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let mut lines = session_lines("s1");
+        lines[2] = lines[2].replace(r#""name":"Read""#, r#""name":"Agent""#);
+        lines[3] = lines[3].replace("file text", "agentId: x1");
+        std::fs::write(logs.join("s1.jsonl"), lines.join("\n")).unwrap();
+        std::fs::write(agents.join("agent-x1.jsonl"), session_lines("s1").join("\n")).unwrap();
+        let state = test_state(tmp.path().join("t.db")).await;
+        let root = tmp.path().join("logs").to_string_lossy().into_owned();
+        state.db.call(move |c| c.execute("INSERT INTO settings (id, claude_code_path) VALUES (1, ?1)", [root])).await.unwrap();
+
+        let mut events = state.tx.subscribe();
+        for (run, summarized) in [(1, true), (2, false), (3, true)] {
+            if run == 3 {
+                let mut more = session_lines("s1");
+                more.push(more[0].replace("u1", "u9"));
+                std::fs::write(agents.join("agent-x1.jsonl"), more.join("\n")).unwrap();
+            }
+            run_ingestion(&state, state.ingestion_status.clone()).await.unwrap();
+            let mut seen = false;
+            while let Ok(e) = events.try_recv() {
+                seen |= e.contains("tool_call:changed");
+            }
+            assert_eq!(seen, summarized, "run {run}");
+        }
+        assert_eq!(count(&state, "SELECT count(*) FROM tool_calls WHERE subagent_summary IS NOT NULL").await, 1);
     }
 
     #[tokio::test]

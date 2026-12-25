@@ -56,6 +56,8 @@ pub struct UserMessageData {
     pub uuid: String,
     pub timestamp: String,
     pub content: Option<String>,
+    /// The user wrote it; false for notices, summaries and tool results
+    pub typed: bool,
     pub tool_results: Vec<ToolResultData>,
 }
 
@@ -130,6 +132,7 @@ pub struct MessageRecord {
     pub thinking: Option<String>,
     pub created_at: String,
     pub model: Option<String>,
+    pub typed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -187,6 +190,8 @@ pub struct NormalizedData {
 pub struct DiscoveredFile {
     pub file_path: String,
     pub project_dir: String,
+    /// Name shown for the project
+    pub project: String,
     pub is_subagent: bool,
     pub session_id: String,
     pub parent_session_id: Option<String>,

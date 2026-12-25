@@ -1,9 +1,8 @@
-use std::sync::LazyLock;
-
 use regex::Regex;
 use tokio_rusqlite::rusqlite::{self, Connection};
 
 use super::title_utils::should_skip_for_title;
+use super::types::{MessageRecord, ToolCallRecord};
 
 /// Result of running all data quality migrations.
 #[derive(Debug, Clone, Default)]
@@ -11,17 +10,10 @@ pub struct MigrationResult {
     pub cursor_data_purged: usize,
     pub titles_fixed: usize,
     pub models_fixed: usize,
-    pub content_fixed: usize,
+    pub links_and_plans_repaired: usize,
     pub stale_links_cleared: usize,
     pub subagent_fts_backfilled: usize,
 }
-
-/// System-injected XML tag pattern for content cleanup.
-static SYSTEM_TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"</?(system-reminder|local-command-caveat|local-command-stdout|command-name|command-message|command-args|antml:[a-z-]+)(?:\s[^>]*)?\s*/?>").unwrap()
-});
-
-static MULTI_NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
 
 fn strip_xml_tags(text: &str) -> String {
     let re = Regex::new(r"<[^>]*>").unwrap();
@@ -32,12 +24,6 @@ fn truncate(text: &str, max_len: usize) -> String {
     text.chars().take(max_len).collect()
 }
 
-fn strip_system_xml_tags(text: &str) -> String {
-    let cleaned = SYSTEM_TAG_PATTERN.replace_all(text, "");
-    let cleaned = MULTI_NEWLINE.replace_all(&cleaned, "\n\n");
-    cleaned.trim().to_string()
-}
-
 /// Run all data quality migrations. Idempotent: safe to call on every startup.
 pub fn run_data_quality_migration(conn: &Connection) -> MigrationResult {
     // Purge cursor data first so subsequent migrations don't waste time on it
@@ -45,15 +31,18 @@ pub fn run_data_quality_migration(conn: &Connection) -> MigrationResult {
 
     let titles_fixed = fix_conversation_titles(conn);
     let models_fixed = fix_conversation_models(conn);
-    let content_fixed = fix_duplicate_content_blocks(conn);
     let stale_links_cleared = clear_stale_subagent_links(conn);
     let subagent_fts_backfilled = backfill_subagent_fts(conn);
+    let links_and_plans_repaired = repair_links_and_plans(conn).unwrap_or_else(|e| {
+        eprintln!("Repairing sub-agent links and plans failed, will try again: {e}");
+        0
+    });
 
     MigrationResult {
         cursor_data_purged,
         titles_fixed,
         models_fixed,
-        content_fixed,
+        links_and_plans_repaired,
         stale_links_cleared,
         subagent_fts_backfilled,
     }
@@ -222,42 +211,6 @@ fn fix_conversation_models(conn: &Connection) -> usize {
     fixed
 }
 
-/// Fix existing assistant message content that contains system XML tags.
-fn fix_duplicate_content_blocks(conn: &Connection) -> usize {
-    let mut stmt = conn
-        .prepare("SELECT id, content FROM messages WHERE role = 'assistant' AND content IS NOT NULL")
-        .unwrap();
-
-    let messages: Vec<(String, String)> = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .unwrap()
-        .filter_map(|r| r.ok())
-        .collect();
-
-    let mut fixed = 0;
-
-    for (msg_id, content) in &messages {
-        if !SYSTEM_TAG_PATTERN.is_match(content) {
-            continue;
-        }
-
-        let cleaned = strip_system_xml_tags(content);
-        if cleaned != *content {
-            let new_content: Option<&str> = if cleaned.is_empty() { None } else { Some(&cleaned) };
-            conn.execute(
-                "UPDATE messages SET content = ?1 WHERE id = ?2",
-                rusqlite::params![new_content, msg_id],
-            )
-            .unwrap();
-            fixed += 1;
-        }
-    }
-
-    fixed
-}
-
 /// One-time migration: purge all Cursor conversations and related records.
 fn purge_cursor_data(conn: &Connection) -> usize {
     let mut total = 0usize;
@@ -363,6 +316,76 @@ fn clear_stale_subagent_links(conn: &Connection) -> usize {
     .unwrap();
 
     parent_cleared
+}
+
+/// One-time: remove links to sub-agents of another session, which were guesses, and store the plan
+/// steps that were left out because their number repeats. The logs may be gone, so this uses what is
+/// in the database.
+fn repair_links_and_plans(conn: &Connection) -> rusqlite::Result<usize> {
+    const NAME: &str = "repair_links_and_plans_v1";
+    if conn.prepare("SELECT 1 FROM migrations_applied WHERE name = ?1")?.exists([NAME])? {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TEMP TABLE wrong_links AS
+             SELECT t.id FROM tool_calls t JOIN conversations c ON c.id = t.subagent_conversation_id
+             WHERE c.parent_conversation_id != t.conversation_id
+                 AND json_extract(t.subagent_summary, '$.matchConfidence') IN ('low', 'medium');
+         DELETE FROM subagent_fts WHERE tool_call_id IN (SELECT id FROM wrong_links);",
+    )?;
+    let mut repaired = tx.execute(
+        "UPDATE tool_calls SET subagent_conversation_id = NULL, subagent_summary = NULL WHERE id IN (SELECT id FROM wrong_links)",
+        [],
+    )?;
+    tx.execute_batch("DROP TABLE wrong_links;")?;
+
+    let broken: Vec<(String, Option<String>, String)> = tx
+        .prepare(
+            "SELECT id, title, created_at FROM conversations WHERE id IN (
+                 SELECT conversation_id FROM plans WHERE total_steps > (SELECT count(*) FROM plan_steps WHERE plan_id = plans.id))",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, title, created_at) in &broken {
+        let messages: Vec<MessageRecord> = tx
+            .prepare("SELECT id, role, content, created_at, typed FROM messages WHERE conversation_id = ?1 ORDER BY created_at")?
+            .query_map([id], |r| {
+                Ok(MessageRecord {
+                    id: r.get(0)?,
+                    conversation_id: id.clone(),
+                    role: r.get(1)?,
+                    content: r.get(2)?,
+                    thinking: None,
+                    created_at: r.get(3)?,
+                    model: None,
+                    typed: r.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let tool_calls: Vec<ToolCallRecord> = tx
+            .prepare("SELECT id, message_id, name, input, output, status, created_at FROM tool_calls WHERE conversation_id = ?1 ORDER BY created_at")?
+            .query_map([id], |r| {
+                let input: Option<String> = r.get(3)?;
+                Ok(ToolCallRecord {
+                    id: r.get(0)?,
+                    message_id: r.get(1)?,
+                    conversation_id: id.clone(),
+                    name: r.get(2)?,
+                    input: input.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+                    output: r.get(4)?,
+                    status: r.get(5)?,
+                    duration: None,
+                    created_at: r.get(6)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        super::insert_extracted_plans_sql(&tx, id, title.as_deref(), created_at, &messages, &tool_calls)?;
+        repaired += 1;
+    }
+    tx.execute("INSERT INTO migrations_applied (name, applied_at) VALUES (?1, ?2)", [NAME, &chrono::Utc::now().to_rfc3339()])?;
+    tx.commit()?;
+    Ok(repaired)
 }
 
 // ── Subagent FTS backfill ───────────────────────────────────────────────
@@ -741,5 +764,30 @@ mod tests {
         assert_eq!(cleared2, 0);
         // First run returns 0 too since no conversations have parent_conversation_id set
         assert_eq!(cleared1, 0);
+    }
+
+    #[test]
+    fn repairs_links_and_plans_once() {
+        let conn = create_test_db();
+        clear_stale_subagent_links(&conn); // makes migrations_applied
+        conn.execute_batch(
+            r##"INSERT INTO conversations (id, agent, created_at, updated_at, parent_conversation_id) VALUES
+                 ('a','claude-code','1','1',NULL), ('b','claude-code','1','1',NULL), ('sub','claude-code','1','1','b');
+             INSERT INTO messages (id, conversation_id, role, created_at) VALUES ('ma','a','assistant','1'), ('mb','b','assistant','1');
+             INSERT INTO tool_calls (id, message_id, conversation_id, name, created_at, subagent_conversation_id, subagent_summary) VALUES
+                 ('wrong','ma','a','Agent','1','sub','{"matchConfidence":"low"}'), ('right','mb','b','Agent','1','sub','{"matchConfidence":"low"}');
+             INSERT INTO subagent_fts (content, tool_call_id, kind) VALUES ('x','wrong','subagent'), ('x','right','subagent');
+             INSERT INTO tool_calls (id, message_id, conversation_id, name, input, created_at) VALUES
+                 ('plan','ma','a','ExitPlanMode','{"plan":"# P\n1. one\n2. two\n\n1. three"}','1');
+             INSERT INTO plans (id, conversation_id, source_message_id, title, total_steps, created_at) VALUES ('p','a','ma','P',3,'1');
+             INSERT INTO plan_steps (id, plan_id, step_number, content, created_at) VALUES ('s1','p',1,'one','1'), ('s2','p',2,'two','1');"##,
+        )
+        .unwrap();
+        assert_eq!(repair_links_and_plans(&conn).unwrap(), 2);
+        assert_eq!(repair_links_and_plans(&conn).unwrap(), 0);
+        let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(one("SELECT group_concat(id) FROM tool_calls WHERE subagent_conversation_id IS NOT NULL"), "right");
+        assert_eq!(one("SELECT group_concat(tool_call_id) FROM subagent_fts"), "right");
+        assert_eq!(one("SELECT group_concat(content) FROM (SELECT content FROM plan_steps ORDER BY step_number)"), "one,two,three");
     }
 }

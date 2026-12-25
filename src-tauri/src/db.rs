@@ -114,6 +114,7 @@ pub async fn init_database(
     conn.call(migrate_usage).await?;
     conn.call(migrate_compactions).await?;
     conn.call(migrate_accounts).await?;
+    conn.call(migrate_typed).await?;
     conn.call(|conn| {
         if conn.prepare("SELECT menu_bar_limit FROM settings LIMIT 0").is_err() {
             conn.execute_batch("ALTER TABLE settings ADD COLUMN menu_bar_limit TEXT NOT NULL DEFAULT 'percent';")?;
@@ -187,6 +188,25 @@ fn migrate_accounts(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Err
         }
     }
     tx.execute_batch("DELETE FROM ingested_files; PRAGMA user_version = 3;")?;
+    tx.commit()
+}
+
+/// Marks what the user typed, and reads the logs again for the messages that were left out. Where the
+/// log is gone, the start of the text has to tell.
+fn migrate_typed(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= 4 {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    if tx.prepare("SELECT typed FROM messages LIMIT 0").is_err() {
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN typed INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    tx.execute("UPDATE messages SET typed = 1 WHERE role = 'user' AND trim(content) != ''", [])?;
+    for start in crate::ingestion::claude_code_parser::NOT_TYPED {
+        tx.execute("UPDATE messages SET typed = 0 WHERE typed AND substr(content, 1, length(?1)) = ?1", [start])?;
+    }
+    tx.execute_batch("DELETE FROM ingested_files; PRAGMA user_version = 4;")?;
     tx.commit()
 }
 
@@ -334,12 +354,15 @@ mod tests {
             c.execute_batch(
                 "ALTER TABLE token_usage DROP COLUMN cache_creation_1h_tokens;
                  ALTER TABLE conversations DROP COLUMN account;
+                 ALTER TABLE messages DROP COLUMN typed;
                  ALTER TABLE settings DROP COLUMN more_log_folders;
                  ALTER TABLE settings DROP COLUMN menu_bar_limit;
                  INSERT INTO settings (id) VALUES (1);
                  INSERT INTO conversations (id, agent, created_at, updated_at) VALUES ('a','claude-code','x','x'),('b','claude-code','x','x');
                  INSERT INTO token_usage (id, conversation_id, model, output_tokens, created_at)
                      VALUES ('1','a','m',5,'t1'),('2','b','m',5,'t1'),('3','b','m',7,'t2');
+                 INSERT INTO messages (id, conversation_id, role, content, created_at)
+                     VALUES ('1','a','user','Hi','x'),('2','a','user','<task-notification>','x'),('3','a','user',NULL,'x'),('4','a','assistant','Hi','x');
                  INSERT INTO ingested_files VALUES ('f',1,1,'x');",
             )
             .unwrap();
@@ -350,6 +373,8 @@ mod tests {
                 .call(|c| {
                     let style: String = c.query_row("SELECT menu_bar_limit FROM settings", [], |r| r.get(0))?;
                     assert_eq!(style, "percent");
+                    let typed: String = c.query_row("SELECT group_concat(id) FROM messages WHERE typed", [], |r| r.get(0))?;
+                    assert_eq!(typed, "1");
                     c.query_row(
                         "SELECT (SELECT count(*) FROM token_usage), (SELECT sum(output_tokens + cache_creation_1h_tokens) FROM token_usage), (SELECT count(*) FROM conversations)",
                         [],

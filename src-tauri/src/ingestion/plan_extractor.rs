@@ -126,10 +126,9 @@ fn extract_steps(plan_markdown: &str) -> Vec<ExtractedStep> {
 
         // Try numbered list
         if let Some(caps) = NUMBERED_STEP_RE.captures(trimmed) {
-            let step_num: usize = caps.get(1).unwrap().as_str().parse().unwrap_or(steps.len() + 1);
             let content = caps.get(2).unwrap().as_str().trim().to_string();
             steps.push(ExtractedStep {
-                step_number: step_num,
+                step_number: steps.len() + 1, // not the list's own number: each section may start at 1 again
                 content,
                 is_checked: None,
             });
@@ -138,7 +137,6 @@ fn extract_steps(plan_markdown: &str) -> Vec<ExtractedStep> {
 
         // Try table row
         if let Some(caps) = TABLE_ROW_RE.captures(trimmed) {
-            let step_num: usize = caps.get(1).unwrap().as_str().trim().parse().unwrap_or(steps.len() + 1);
             let rest = caps.get(2).unwrap().as_str();
             // Split remaining columns by |, combine non-empty ones
             let cols: Vec<&str> = rest.split('|')
@@ -148,7 +146,7 @@ fn extract_steps(plan_markdown: &str) -> Vec<ExtractedStep> {
             let content = cols.join(" - ");
             if !content.is_empty() {
                 steps.push(ExtractedStep {
-                    step_number: step_num,
+                    step_number: steps.len() + 1,
                     content,
                     is_checked: None,
                 });
@@ -186,7 +184,7 @@ pub fn extract_plans_from_tool_calls(
         // If no steps found (purely prose plan), create a single step from the text
         if steps.is_empty() {
             let truncated = if plan_markdown.len() > 500 {
-                format!("{}...", &plan_markdown[..497])
+                format!("{}...", &plan_markdown[..plan_markdown.floor_char_boundary(497)])
             } else {
                 plan_markdown.to_string()
             };
@@ -416,6 +414,20 @@ mod tests {
         assert_eq!(plans[0].title, "Refactoring Strategy");
         assert_eq!(plans[0].steps.len(), 1);
         assert!(plans[0].steps[0].content.contains("Refactoring Strategy"));
+    }
+
+    #[test]
+    fn long_prose_plan_is_cut_between_characters() {
+        let plan = "é".repeat(400); // byte 497 is inside a character
+        let plans = extract_plans_from_tool_calls(&[exit_plan_mode_tc(&plan, "m")], None);
+        assert_eq!(plans[0].steps[0].content, format!("{}...", "é".repeat(248)));
+    }
+
+    #[test]
+    fn steps_are_counted_on_across_sections() {
+        let plan = "## A\n1. one\n2. two\n## B\n1. three\n| 1 | four |";
+        let plans = extract_plans_from_tool_calls(&[exit_plan_mode_tc(plan, "m")], None);
+        assert_eq!(plans[0].steps.iter().map(|s| s.step_number).collect::<Vec<_>>(), [1, 2, 3, 4]);
     }
 
     // ── Multiple ExitPlanMode calls produce multiple plans ────────────────

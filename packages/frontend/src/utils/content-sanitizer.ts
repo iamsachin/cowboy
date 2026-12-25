@@ -154,11 +154,12 @@ export function extractCommandParts(content: string): { command: string; args: s
  * Highlight inline /command patterns in plain text with styled spans.
  *
  * Detects `/command` patterns preceded by start-of-string or whitespace.
- * Does NOT match paths in URLs (e.g. https://example.com/path).
+ * Does NOT match paths in URLs (e.g. https://example.com/path) or file paths (e.g. /private/tmp, /notes.md).
+ * shortcut: a path of a single folder (/tmp) looks like a command, check the known commands if that bothers.
  * Returns HTML string with commands wrapped in styled spans.
  */
 export function highlightSlashCommands(text: string): string {
-  return text.replace(/(^|\s)(\/[a-zA-Z][a-zA-Z0-9_:-]*)/g, (_match, prefix, cmd) => {
+  return text.replace(/(^|\s)(\/[a-zA-Z][\w:-]*)(?![\w:/-]|\.\w)/g, (_match, prefix, cmd) => {
     return `${prefix}<span class="text-info font-mono font-semibold">${cmd}</span>`;
   });
 }

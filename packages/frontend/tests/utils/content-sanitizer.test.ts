@@ -102,6 +102,13 @@ describe('highlightSlashCommands', () => {
     expect(result).not.toContain('<span');
   });
 
+  it('does not highlight the start of a file path', () => {
+    for (const path of ['/private/tmp/claude-501/a.html', '/Users/sam/my-app', '/etc/', '/notes.md', '/my-folder/x']) {
+      expect(highlightSlashCommands(`Put it in ${path} . Then stop`)).not.toContain('<span');
+    }
+    expect(highlightSlashCommands('Run /commit. Then (or) /gsd:plan-phase, please')).toMatch(/>\/commit<\/span>\. .*>\/gsd:plan-phase<\/span>,/);
+  });
+
   it('highlights command at start of string', () => {
     const result = highlightSlashCommands('/research do some work');
     expect(result).toContain('<span class="text-info font-mono font-semibold">/research</span>');

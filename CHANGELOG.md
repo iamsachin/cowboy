@@ -6,6 +6,7 @@
 
 - A sheriff star in the menu bar, with a dot while Claude is working and how much of the 5-hour limit is used, as a percentage, a bar or not at all (Settings, under General)
 - The menu bar panel starts with your limits; the cost of today is no longer at the top
+- "Your day" in the panel counts the messages you sent instead of changed files, which missed every change made by a command
 
 ### Fixed
 

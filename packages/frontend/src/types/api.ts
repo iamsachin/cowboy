@@ -81,7 +81,8 @@ export interface TodayResponse {
   projects: { project: string; runs: { start: string; end: string }[] }[];
   /** Longest stretch an agent worked without the user writing or answering */
   longestRunMs: number;
-  filesChanged: number;
+  /** Messages the user wrote */
+  messages: number;
   commands: number;
   commandsFailed: number;
   /** Average cost by this time of day, over the days with use in the last 30 days */

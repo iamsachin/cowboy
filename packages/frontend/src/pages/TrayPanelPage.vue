@@ -143,7 +143,7 @@ const numbers = computed(() => {
   if (!t) return [];
   const usual = t.usualCost && overview.value ? Math.round((overview.value.estimatedCost / t.usualCost - 1) * 100) : null;
   return [
-    { value: t.filesChanged, label: t.filesChanged === 1 ? 'file' : 'files', title: 'Files changed with the edit tools' },
+    { value: t.messages, label: t.messages === 1 ? 'message' : 'messages', title: 'Messages you sent' },
     { value: t.commands, label: t.commands === 1 ? 'command' : 'commands', title: `${t.commandsFailed} failed` },
     { value: formatSpan(t.longestRunMs), label: 'longest solo', title: 'Longest stretch an agent worked without you' },
     {

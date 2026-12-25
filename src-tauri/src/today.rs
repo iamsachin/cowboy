@@ -68,7 +68,8 @@ struct Today {
     projects: Vec<ProjectDay>,
     /// Longest stretch an agent worked without the user writing or answering
     longest_run_ms: i64,
-    files_changed: i64,
+    /// Messages the user wrote
+    messages: usize,
     commands: i64,
     commands_failed: i64,
     /// Average cost by this time of day, over the days with use in the last 30 days
@@ -131,7 +132,8 @@ fn read_events(conn: &Connection, since: &str, account: &Option<String>) -> rusq
         SELECT chats.chat, chats.project, m.created_at,
             chats.top AND m.role = 'user' AND COALESCE(m.content, '') != ''
                 AND m.content NOT LIKE '<task-notification%' AND m.content NOT LIKE '<system-reminder%'
-                AND m.content NOT LIKE '<artifact-content%' AND m.content NOT LIKE '[Image: original%'
+                AND m.content NOT LIKE '<artifact-content%' AND m.content NOT LIKE '[Image: %'
+                AND m.content NOT LIKE '<local-command%' AND m.content NOT LIKE '[Request interrupted%'
                 AND m.content NOT LIKE 'Base directory for this skill:%'
                 AND m.content NOT LIKE 'This session is being continued%',
             chats.top AND m.id IN (SELECT message_id FROM tool_calls WHERE conversation_id IN (SELECT id FROM chats) AND name IN ('AskUserQuestion', 'ExitPlanMode'))
@@ -251,21 +253,19 @@ async fn today(
             }
             let projects =
                 by_project.into_iter().map(|(p, runs)| ProjectDay { project: p.to_string(), runs: merge(runs) }).collect();
-            let (files_changed, commands, commands_failed) = conn.query_row(
+            let (commands, commands_failed) = conn.query_row(
                 concat!("SELECT
-                    COUNT(DISTINCT CASE WHEN name IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') AND status = 'success' AND json_valid(input)
-                        THEN COALESCE(json_extract(input, '$.file_path'), json_extract(input, '$.notebook_path')) END),
                     COUNT(CASE WHEN name = 'Bash' THEN 1 END),
                     COUNT(CASE WHEN name = 'Bash' AND status = 'error' THEN 1 END)
                 FROM tool_calls
                 WHERE conversation_id IN (SELECT id FROM conversations WHERE updated_at >= ?1 AND ", of_account!("conversations", "?2"), ") AND created_at >= ?1"),
                 params![since, account],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             Ok::<_, rusqlite::Error>(Today {
                 projects,
                 longest_run_ms,
-                files_changed,
+                messages: events.iter().filter(|e| e.typed).count(),
                 commands,
                 commands_failed,
                 usual_cost: read_usual_cost(conn, &account, day_start, Utc::now())?,
@@ -356,6 +356,7 @@ mod tests {
                     conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?1 || '1', ?1, 'user', 'Hello', ?2)", [id, &ago(60)])?;
                     conn.execute("INSERT INTO messages (id, conversation_id, role, created_at) VALUES (?1 || '2', ?1, 'assistant', ?2)", [id, &ago(50)])?;
                 }
+                conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('n1', 'c', 'user', '<local-command-stdout>ok', ?1), ('n2', 'c', 'user', '[Request interrupted by user]', ?1)", [ago(60)])?;
                 conn.execute("INSERT INTO hidden_projects VALUES ('secret')", [])?;
                 conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('c3', 'c', 'assistant', 'Done', ?1)", [ago(40)])?;
                 for (id, name, input, status, minutes) in [
@@ -382,7 +383,7 @@ mod tests {
         let Json(t) = today(State(state), Query(TodayParams { day_start, account: None })).await.ok().unwrap();
         assert_eq!(t.projects.iter().map(|p| (p.project.as_str(), p.runs.len())).collect::<Vec<_>>(), [("shop", 1)]);
         assert_eq!(t.longest_run_ms, 20 * 60_000);
-        assert_eq!((t.files_changed, t.commands, t.commands_failed), (1, 2, 1));
+        assert_eq!((t.messages, t.commands, t.commands_failed), (1, 2, 1));
         let one = pricing::calculate_cost("claude-opus-5-6", 0, 1_000_000, 0, 0, 0).unwrap().cost;
         assert!((t.usual_cost.unwrap() - one / 2.0).abs() < 1e-9);
         assert_eq!(t.running.len(), 1);

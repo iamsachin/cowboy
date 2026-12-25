@@ -55,11 +55,7 @@
       <LiveTokenPill :collapsed="collapsed" />
     </div>
 
-    <!-- Connection Status + Theme Toggle Footer -->
-    <div class="border-t border-base-300 flex items-center" :class="collapsed ? 'flex-col gap-1 py-1' : ''">
-      <ConnectionStatus :collapsed="collapsed" :class="collapsed ? '' : 'flex-1'" />
-      <ThemeToggle :vertical="collapsed" :class="collapsed ? '' : 'mr-3'" />
-    </div>
+    <ConnectionStatus :collapsed="collapsed" />
   </aside>
 </template>
 
@@ -69,7 +65,6 @@ import { useRoute } from 'vue-router';
 import AccountTabs from './AccountTabs.vue';
 import ConnectionStatus from './ConnectionStatus.vue';
 import LiveTokenPill from './LiveTokenPill.vue';
-import ThemeToggle from './ThemeToggle.vue';
 import ActiveConversations from './ActiveConversations.vue';
 import WhatsNewNote from './WhatsNewNote.vue';
 import {

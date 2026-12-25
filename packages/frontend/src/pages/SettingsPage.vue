@@ -19,7 +19,7 @@
 
       <section :key="section" tabindex="0" class="flex-1 min-w-0 self-start max-h-full overflow-y-auto *:shrink-0 card bg-base-200 px-5 py-2 divide-y divide-base-content/10" :aria-label="section">
         <template v-if="section === 'General'">
-          <SettingRow title="Appearance"><ThemeToggle labels /></SettingRow>
+          <SettingRow title="Appearance"><ThemeToggle /></SettingRow>
           <SettingRow title="Version" :description="`Cowboy ${currentVersion ?? '…'}`">
             <button class="btn btn-sm btn-ghost" @click="chosen = WHATS_NEW">What's new</button>
             <button class="btn btn-sm" :disabled="checking" @click="checkForUpdates()">

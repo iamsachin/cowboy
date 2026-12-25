@@ -134,7 +134,7 @@
           v-for="p in visiblePages"
           :key="p"
           class="join-item btn btn-sm"
-          :class="{ 'btn-active': p === page }"
+          :class="{ 'btn-primary': p === page }"
           :aria-current="p === page ? 'page' : undefined"
           :aria-label="`Page ${p}`"
           @click="$emit('page', p)"

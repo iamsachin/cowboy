@@ -28,8 +28,8 @@
         <option v-for="a in filterOptions?.agents" :key="a" :value="a">{{ AGENT_LABELS[a] || a }}</option>
       </select>
 
-      <button class="btn btn-sm" :class="{ 'btn-active': starredOnly }" :aria-pressed="starredOnly" @click="starredOnly = !starredOnly">
-        <Star class="w-4 h-4" :class="{ 'fill-current text-warning': starredOnly }" aria-hidden="true" />
+      <button class="btn btn-sm" :class="{ 'btn-primary': starredOnly }" :aria-pressed="starredOnly" @click="starredOnly = !starredOnly">
+        <Star class="w-4 h-4" :class="{ 'fill-current': starredOnly }" aria-hidden="true" />
         Starred
       </button>
     </div>

@@ -11,6 +11,7 @@
 ### Fixed
 
 - Selected options in Settings, the current page number and the "Starred" filter are easier to see in dark mode
+- "Files changed" in a conversation says that files changed by commands aren't listed
 
 ## v4.1.0
 

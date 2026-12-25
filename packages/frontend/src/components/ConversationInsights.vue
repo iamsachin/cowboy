@@ -13,6 +13,7 @@
             <ChangedFileRow v-for="file in temporaryFiles" :key="file.path" :file="file" :project="detail.conversation.project" @go-to="(key, id) => $emit('goTo', key, id)" />
           </template>
         </details>
+        <p class="px-2 pt-2 pb-1 text-xs text-base-content/70">Files changed by commands aren't listed.</p>
       </div>
     </details>
 

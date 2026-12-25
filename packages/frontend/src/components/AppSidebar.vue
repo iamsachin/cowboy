@@ -27,17 +27,17 @@
     <AccountTabs :collapsed="collapsed" />
 
     <!-- Navigation -->
-    <ul class="menu menu-sm gap-1 pt-2 shrink-0" :class="collapsed ? 'px-0 items-center w-full' : 'px-2'">
+    <ul class="menu menu-sm pt-2 shrink-0" :class="collapsed ? 'px-0 gap-2.5 items-center w-full' : 'px-2 gap-1'">
       <li v-for="item in navItems" :key="item.path">
         <router-link
           :to="item.path"
           class="flex items-center gap-3"
-          :class="{ 'justify-center': collapsed, 'menu-active': isCurrent(item.path) }"
+          :class="{ 'justify-center w-13 h-10 p-0': collapsed, 'menu-active': isCurrent(item.path) }"
           :aria-current="isCurrent(item.path) ? 'page' : undefined"
           :aria-label="collapsed ? item.label : undefined"
           :title="collapsed ? item.label : undefined"
         >
-          <component :is="item.icon" class="w-5 h-5 shrink-0" aria-hidden="true" />
+          <component :is="item.icon" class="shrink-0" :class="collapsed ? 'w-6 h-6' : 'w-5 h-5'" aria-hidden="true" />
           <span v-if="!collapsed" class="flex-1">{{ item.label }}</span>
         </router-link>
       </li>

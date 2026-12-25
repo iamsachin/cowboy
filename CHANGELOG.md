@@ -7,6 +7,7 @@
 - A click on the Dock icon shows the window again after you closed it
 - Checking for updates no longer hangs for over a minute when one of GitHub's servers doesn't answer
 - The sidebar has more room: the switch for the light and dark theme is in Settings, under General, and the connection only shows when it is lost
+- The icons in the collapsed sidebar are larger and further apart
 
 ## v4.0.0
 

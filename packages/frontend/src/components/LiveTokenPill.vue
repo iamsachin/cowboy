@@ -1,6 +1,6 @@
 <template>
-  <div v-if="collapsed" class="flex justify-center py-2">
-    <Activity class="w-4 h-4 text-base-content/70" />
+  <div v-if="collapsed" class="flex justify-center py-4">
+    <Activity class="w-6 h-6 text-base-content/70" aria-hidden="true" />
   </div>
   <div v-else class="px-4 py-3">
     <div class="flex items-baseline justify-between gap-2 text-xs text-base-content/70">

@@ -1318,22 +1318,19 @@ async fn resume_command(
 }
 
 fn find_resume_command(files: &[String], id: &str) -> Option<String> {
-    use std::io::BufRead;
     let (path, session) = files.iter().find_map(|f| {
         let session = std::path::Path::new(f).file_stem()?.to_str()?;
         (crate::ingestion::id_generator::generate_id(&["claude-code", session]) == id).then_some((f, session))
     })?;
     // Claude Code looks for the session under the folder it started in
-    let cwd = std::io::BufReader::new(std::fs::File::open(path).ok()?)
-        .lines()
-        .map_while(Result::ok)
-        .find_map(|l| {
-            let line: serde_json::Value = serde_json::from_str(&l).ok()?;
-            Some(line.get("cwd")?.as_str()?.to_string())
-        });
+    let path = std::path::Path::new(path);
+    if !path.exists() {
+        return None;
+    }
+    let cwd = first_cwd(path);
     let mut resume = format!("claude --resume {}", shell_quote(session));
     // Another account's logs are in a folder of their own, <folder>/projects/<project>/<session>.jsonl
-    let projects = std::path::Path::new(path).parent().and_then(|p| p.parent()).filter(|p| p.ends_with("projects"));
+    let projects = path.parent().and_then(|p| p.parent()).filter(|p| p.ends_with("projects"));
     if let Some(folder) = projects.and_then(|p| p.parent()) {
         if dirs::home_dir().is_none_or(|home| home.join(".claude") != folder) {
             resume = format!("CLAUDE_CONFIG_DIR={} {resume}", shell_quote(&folder.to_string_lossy()));
@@ -1342,6 +1339,15 @@ fn find_resume_command(files: &[String], id: &str) -> Option<String> {
     Some(match cwd {
         Some(dir) => format!("cd {} && {resume}", shell_quote(&dir)),
         None => resume,
+    })
+}
+
+/// The folder a log begins in
+pub fn first_cwd(log: &std::path::Path) -> Option<String> {
+    use std::io::BufRead;
+    std::io::BufReader::new(std::fs::File::open(log).ok()?).lines().map_while(Result::ok).find_map(|l| {
+        let line: serde_json::Value = serde_json::from_str(&l).ok()?;
+        Some(line.get("cwd")?.as_str()?.to_string())
     })
 }
 

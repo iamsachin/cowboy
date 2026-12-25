@@ -2,21 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { useMemoryEditor } from '../../src/composables/useMemoryEditor';
 import { useToast } from '../../src/composables/useToast';
-import type { ProjectMemory } from '../../src/utils/memory';
 
 const { toasts } = useToast();
 let scope: EffectScope;
 let status: number;
-let sent: { file: string; content: string; expected: string }[];
+let sent: { path: string; content: string; expected: string }[];
 
 function setup(content = 'old') {
-  const data = ref<ProjectMemory[] | null>([
-    { project: 'shop', name: 'shop', path: '/m', files: [{ name: 'a.md', content }, { name: 'b.md', content: 'b' }] },
-  ]);
-  const selected = ref<{ project: string; file: string } | null>({ project: '/m', file: 'a.md' });
+  const files = ref<Map<string, { content: string }> | null>(new Map([['/m/a.md', { content }], ['/m/b.md', { content: 'b' }]]));
+  const path = ref('/m/a.md');
   const refresh = vi.fn(async () => {});
-  const editor = scope.run(() => useMemoryEditor(data, selected, refresh))!;
-  return { data, selected, refresh, editor, file: () => data.value![0].files[0] };
+  const editor = scope.run(() => useMemoryEditor(files, path, refresh))!;
+  return { files, path, refresh, editor, file: () => files.value!.get('/m/a.md')! };
 }
 
 beforeEach(() => {
@@ -40,9 +37,9 @@ describe('useMemoryEditor', () => {
     editor.edit();
     expect(editor.canSave.value).toBe(false);
     editor.draft.value!.text = 'new';
-    expect(editor.isUnsaved('/m', 'a.md')).toBe(true);
+    expect(editor.isUnsaved('/m/a.md')).toBe(true);
     expect(await editor.save()).toBe(true);
-    expect(sent[0]).toMatchObject({ file: 'a.md', content: 'new', expected: 'old' });
+    expect(sent[0]).toMatchObject({ path: '/m/a.md', content: 'new', expected: 'old' });
     expect(file().content).toBe('new');
     expect(editor.draft.value).toBeUndefined();
 
@@ -52,21 +49,21 @@ describe('useMemoryEditor', () => {
   });
 
   it('keeps unsaved text while another file is open, and drops untouched text', async () => {
-    const { editor, selected } = setup();
+    const { editor, path } = setup();
     editor.edit();
     editor.draft.value!.text = 'mine';
     editor.dropUntouched();
-    selected.value = { project: '/m', file: 'b.md' };
+    path.value = '/m/b.md';
     editor.edit();
     editor.dropUntouched();
     expect(editor.draft.value).toBeUndefined();
-    selected.value = { project: '/m', file: 'a.md' };
+    path.value = '/m/a.md';
     expect(editor.draft.value!.text).toBe('mine');
     editor.discard();
   });
 
   it('asks when the file changed meanwhile, and never overwrites it unasked', async () => {
-    const { editor, file, data } = setup();
+    const { editor, file, files } = setup();
     editor.edit();
     file().content = 'by Claude';
     await nextTick();
@@ -84,14 +81,29 @@ describe('useMemoryEditor', () => {
 
     editor.edit();
     editor.draft.value!.text = 'mine 2';
-    data.value = [];
+    files.value = null;
+    await nextTick();
+    expect(editor.conflict.value).toBeNull(); // still loading
+    files.value = new Map();
     await nextTick();
     expect(editor.conflict.value).toBe('deleted');
     expect(editor.draft.value!.text).toBe('mine 2');
     editor.discard();
   });
 
-  it.each([409, 500])('keeps the text when the server answers %i', async (code) => {
+  it('asks instead of reporting an error when the file turns out to have changed', async () => {
+    const { editor, refresh, file } = setup();
+    status = 409;
+    refresh.mockImplementation(async () => void (file().content = 'by Claude'));
+    editor.edit();
+    editor.draft.value!.text = 'mine';
+    expect(await editor.save()).toBe(false);
+    expect(editor.conflict.value).toBe('changed');
+    expect(toasts.value).toEqual([]);
+    editor.discard();
+  });
+
+  it.each([404, 409, 500])('keeps the text and says so when the server answers %i', async (code) => {
     const { editor, refresh, file } = setup();
     status = code;
     editor.edit();
@@ -99,8 +111,8 @@ describe('useMemoryEditor', () => {
     expect(await editor.save()).toBe(false);
     expect(editor.draft.value!.text).toBe('mine');
     expect(file().content).toBe('old');
-    expect(refresh).toHaveBeenCalledTimes(code === 409 ? 1 : 0);
-    expect(toasts.value.some((t) => t.type === 'error')).toBe(code === 500);
+    expect(refresh).toHaveBeenCalledTimes(code === 500 ? 0 : 1);
+    expect(toasts.value.map((t) => t.type)).toEqual(['error']);
     editor.discard();
   });
 

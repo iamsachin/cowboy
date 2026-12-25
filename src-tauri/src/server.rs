@@ -9,6 +9,7 @@ use tower_http::cors::CorsLayer;
 use crate::accounts;
 use crate::analytics;
 use crate::today;
+use crate::context;
 use crate::conversations;
 use crate::ingestion;
 use crate::limits;
@@ -61,6 +62,7 @@ pub async fn start(db: Connection) -> std::io::Result<()> {
         .merge(settings::routes())
         .merge(accounts::routes())
         .merge(memory::routes())
+        .merge(context::routes())
         .merge(ingestion::routes())
         .route("/api/ws", any(websocket::ws_handler))
         .layer(cors)

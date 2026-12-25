@@ -37,15 +37,14 @@ async fn list_memory(State(state): State<AppState>) -> Result<Json<Vec<ProjectMe
 
 #[derive(Deserialize)]
 struct SaveRequest {
-    /// The path of the project's memory folder, as the list gives it
-    project: String,
-    file: String,
+    /// As the lists of memory files and of CLAUDE.md files give it
+    path: String,
     content: String,
     /// What the user started from. The file is left alone if it holds something else by now.
     expected: String,
 }
 
-/// PUT /api/memory — replaces the text of one listed file.
+/// PUT /api/memory — replaces the text of one memory file, CLAUDE.md or rule.
 async fn save_memory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -63,19 +62,18 @@ async fn save_memory(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Writes only a file that `scan` lists, so the request can't name any other.
+/// Writes only a memory file, CLAUDE.md or rule that Cowboy found itself, so the request can't name any other.
 fn save(folders: &[String], req: &SaveRequest) -> Result<(), AppError> {
-    let projects: Vec<_> = folders.iter().flat_map(|f| scan(Path::new(f))).collect();
-    let current = projects
-        .iter()
-        .filter(|p| p.path == req.project)
-        .flat_map(|p| &p.files)
-        .find(|f| f.name == req.file)
-        .ok_or_else(|| AppError::NotFound("No such memory file".into()))?;
-    if current.content != req.expected {
+    let path = Path::new(&req.path);
+    let is_memory = || folders.iter().flat_map(|f| scan(Path::new(f))).any(|p| p.files.iter().any(|f| Path::new(&p.path).join(&f.name).as_os_str() == path.as_os_str()));
+    if !is_memory() && !crate::context::is_editable(folders, &req.path) {
+        return Err(AppError::NotFound("No such file".into()));
+    }
+    let current = std::fs::read_to_string(path).map_err(|_| AppError::NotFound("No such file".into()))?;
+    if current != req.expected {
         return Err(AppError::Conflict("The file has changed".into()));
     }
-    write_whole(&Path::new(&req.project).join(&req.file), &req.content)
+    write_whole(path, &req.content)
         .map_err(|e| AppError::Internal(format!("Could not write the file: {e}")))
 }
 
@@ -160,10 +158,9 @@ mod tests {
         std::fs::write(tmp.path().join("-Users-me-proj/outside.md"), "old").unwrap();
         std::os::unix::fs::symlink(mem.join("note.md"), mem.join("link.md")).unwrap();
         let folders = [tmp.path().to_string_lossy().into_owned()];
-        let put = |project: &Path, file: &str, expected: &str| {
+        let put = |dir: &Path, file: &str, expected: &str| {
             save(&folders, &SaveRequest {
-                project: project.to_string_lossy().into_owned(),
-                file: file.into(),
+                path: dir.join(file).to_string_lossy().into_owned(),
                 content: "new".into(),
                 expected: expected.into(),
             })
@@ -179,6 +176,17 @@ mod tests {
         assert!(put(&mem, "link.md", "old").is_ok());
         assert_eq!(std::fs::read_to_string(mem.join("note.md")).unwrap(), "new");
         assert!(mem.join("link.md").is_symlink());
+
+        // The project's CLAUDE.md, but no other file beside it
+        let shop = tmp.path().join("shop");
+        std::fs::create_dir_all(&shop).unwrap();
+        for file in ["CLAUDE.md", "README.md"] {
+            std::fs::write(shop.join(file), "old").unwrap();
+        }
+        std::fs::write(mem.parent().unwrap().join("s.jsonl"), format!("{{\"cwd\":\"{}\"}}", shop.display())).unwrap();
+        assert!(matches!(put(&shop, "README.md", "old"), Err(AppError::NotFound(_))));
+        assert!(put(&shop, "CLAUDE.md", "old").is_ok());
+        assert_eq!(std::fs::read_to_string(shop.join("CLAUDE.md")).unwrap(), "new");
         assert_eq!(std::fs::read_dir(&mem).unwrap().count(), 3, "no temporary file is left");
     }
 

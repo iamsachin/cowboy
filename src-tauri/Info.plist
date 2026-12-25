@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Shown when macOS asks, the first time the Memory page opens a project in one of these folders -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>One of your projects is here. Cowboy shows its CLAUDE.md files and skills on the Memory page.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>One of your projects is here. Cowboy shows its CLAUDE.md files and skills on the Memory page.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>One of your projects is here. Cowboy shows its CLAUDE.md files and skills on the Memory page.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>One of your projects is here. Cowboy shows its CLAUDE.md files and skills on the Memory page.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>One of your projects is here. Cowboy shows its CLAUDE.md files and skills on the Memory page.</string>
+</dict>
+</plist>

@@ -132,6 +132,7 @@ mod limits;
 mod plans;
 mod pricing;
 mod server;
+mod context;
 mod memory;
 mod settings;
 mod today;
